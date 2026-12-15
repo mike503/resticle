@@ -41,7 +41,24 @@ func Open(path string) (*Doc, error) {
 		return nil, err
 	}
 
-	f, err := os.Open(path)
+	return loadExisting(d)
+}
+
+// OpenRead loads an existing exclude file without creating it.
+func OpenRead(path string) (*Doc, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	d := &Doc{Path: path}
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	return loadExisting(d)
+}
+
+func loadExisting(d *Doc) (*Doc, error) {
+	f, err := os.Open(d.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -55,8 +72,7 @@ func Open(path string) (*Doc, error) {
 		return nil, err
 	}
 
-	// Probe write access without truncating.
-	wf, err := os.OpenFile(path, os.O_WRONLY, 0)
+	wf, err := os.OpenFile(d.Path, os.O_WRONLY, 0)
 	if err != nil {
 		d.Writable = false
 	} else {

@@ -3,3 +3,6 @@
 *.exclude
 *.exclude.prev
 *.exe
+
+*.swp
+/foo

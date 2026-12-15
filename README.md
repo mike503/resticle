@@ -11,6 +11,8 @@ make build
 ./bin/resticle /home/mike
 # custom file:
 ./bin/resticle -f ~/backup/excludes.txt /
+# one-off: would this path be backed up?
+./bin/resticle -c /home/mike/.config/kopia-warm/config
 ```
 
 Default file: `~/.config/resticle/excludes.txt` (created `0600` on first run),
@@ -45,6 +47,11 @@ No separate “owned” section — we only rewrite what the tree can round-trip
 
 Lock: sibling `.<filename>.tmp` (nano-style). If present, resticle offers to
 break it or open read-only. Unwritable files also open read-only.
+
+### `--check` / `-c`
+
+Evaluates one path against the exclude file (same matcher as the TUI), walking
+ancestors so an excluded parent counts. Exit `0` included, `2` excluded, `1` error.
 
 ## Build
 

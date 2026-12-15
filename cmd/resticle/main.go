@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mike503/resticle/internal/excludefile"
+	"github.com/mike503/resticle/internal/pattern"
 	"github.com/mike503/resticle/internal/tui"
 )
 
@@ -25,6 +26,7 @@ func main() {
 func run(args []string) int {
 	root := "."
 	fileFlag := ""
+	checkPath := ""
 	showVersion := false
 	showHelp := false
 
@@ -42,6 +44,13 @@ func run(args []string) int {
 			}
 			i++
 			fileFlag = args[i]
+		case a == "-c" || a == "--check":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: -c requires a path")
+				return 1
+			}
+			i++
+			checkPath = args[i]
 		case a == "--":
 			if i+1 < len(args) {
 				root = args[i+1]
@@ -64,25 +73,20 @@ func run(args []string) int {
 		return 0
 	}
 
-	absRoot, err := filepath.Abs(root)
+	filePath, err := resolveExcludeFile(fileFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
 
-	filePath := fileFlag
-	if filePath == "" {
-		filePath, err = excludefile.DefaultPath()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-			return 1
-		}
-	} else {
-		filePath, err = filepath.Abs(filePath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-			return 1
-		}
+	if checkPath != "" {
+		return runCheck(filePath, checkPath)
+	}
+
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
 	}
 
 	doc, err := excludefile.Open(filePath)
@@ -115,6 +119,52 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "wrote %s\n", res.WroteTo)
 	}
 	return 0
+}
+
+func resolveExcludeFile(fileFlag string) (string, error) {
+	if fileFlag != "" {
+		return filepath.Abs(fileFlag)
+	}
+	return excludefile.DefaultPath()
+}
+
+func runCheck(excludeFile, target string) int {
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
+	}
+
+	var patterns []string
+	doc, err := excludefile.OpenRead(excludeFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			fmt.Printf("INCLUDED  %s\n", abs)
+			fmt.Fprintf(os.Stderr, "(no exclude file %s — nothing excluded)\n", excludeFile)
+			return 0
+		}
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
+	}
+	patterns = doc.Patterns()
+	m := pattern.NewMatcher(patterns)
+	r := pattern.Check(m, abs)
+
+	if !r.Excluded {
+		fmt.Printf("INCLUDED  %s\n", abs)
+		fmt.Fprintf(os.Stderr, "file: %s (%d patterns)\n", doc.Path, len(patterns))
+		return 0
+	}
+
+	fmt.Printf("EXCLUDED  %s\n", abs)
+	if r.HitPath != abs {
+		fmt.Printf("  because ancestor excluded: %s\n", r.HitPath)
+	}
+	if r.Pattern != "" {
+		fmt.Printf("  pattern: %s\n", r.Pattern)
+	}
+	fmt.Fprintf(os.Stderr, "file: %s\n", doc.Path)
+	return 2
 }
 
 func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) {
@@ -175,19 +225,22 @@ func printHelp() {
 
 Usage:
   resticle [flags] [root]
+  resticle -c PATH
 
 One exclude file is both the pattern source and the save target. Glob lines
 (nobackup, *.log, …) are applied everywhere as [#]. Absolute paths under the
 explored root sync with checkboxes; other lines are left untouched on save.
 
 Flags:
-  -f, --file PATH   exclude file (default: $RESTICLE_FILE or
-                    ~/.config/resticle/excludes.txt)
-  -V, --version     print versions
-  -h, --help        show this help
+  -f, --file PATH    exclude file (default: $RESTICLE_FILE or
+                     ~/.config/resticle/excludes.txt)
+  -c, --check PATH   print whether PATH would be included or excluded
+                     (exit 0 = included, 2 = excluded, 1 = error)
+  -V, --version      print versions
+  -h, --help         show this help
 
 Environment:
-  RESTICLE_FILE     default exclude file path
+  RESTICLE_FILE      default exclude file path
 
 Keys:
   ↑/↓ j/k     move
@@ -201,7 +254,8 @@ Keys:
 
 Examples:
   resticle /home/mike
-  resticle -f ~/backup/excludes.txt /
+  resticle -c /home/mike/.config/kopia-warm/config
+  resticle -f ~/backup/excludes.txt -c ~/.cache/foo
   RESTICLE_FILE=/etc/restic/excludes.txt resticle /
 
 Default file:
