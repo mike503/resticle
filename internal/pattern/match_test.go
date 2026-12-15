@@ -47,3 +47,45 @@ func TestMatcherDoubleStar(t *testing.T) {
 		t.Fatal("unexpected match")
 	}
 }
+
+func TestNegationCannotBeatLaterParentExclude(t *testing.T) {
+	// Leading ! does not help: a later absolute parent path still matches
+	// as a prefix of descendants (restic + our matcher).
+	m := NewMatcher([]string{
+		"!/home/mike/.config/kopia-warm",
+		"/home/mike/.config/kopia-warm/cache",
+		"!/home/mike/.config/kopia-warm/config",
+		"/home/mike/.config",
+	})
+	for _, p := range []string{
+		"/home/mike/.config",
+		"/home/mike/.config/kopia-warm",
+		"/home/mike/.config/kopia-warm/config",
+	} {
+		if !m.Excludes(p) {
+			t.Errorf("Excludes(%s)=false, want true (parent exclude wins)", p)
+		}
+	}
+}
+
+func TestNegationWorksWithChildGlobs(t *testing.T) {
+	// Exclude children of a dir (not the dir itself), then ! carve-outs.
+	m := NewMatcher([]string{
+		"/home/mike/.config/*",
+		"!/home/mike/.config/kopia-warm",
+		"/home/mike/.config/kopia-warm/*",
+		"!/home/mike/.config/kopia-warm/config",
+	})
+	cases := map[string]bool{
+		"/home/mike/.config":                   false, // parent stays walkable
+		"/home/mike/.config/other":             true,
+		"/home/mike/.config/kopia-warm":        false,
+		"/home/mike/.config/kopia-warm/cache":  true,
+		"/home/mike/.config/kopia-warm/config": false,
+	}
+	for p, want := range cases {
+		if got := m.Excludes(p); got != want {
+			t.Errorf("Excludes(%s)=%v want %v", p, got, want)
+		}
+	}
+}
