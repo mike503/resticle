@@ -51,7 +51,14 @@ break it or open read-only. Unwritable files also open read-only.
 ### `--check` / `-c`
 
 Evaluates one path against the exclude file (same matcher as the TUI), walking
-ancestors so an excluded parent counts. Exit `0` included, `2` excluded, `1` error.
+ancestors so an excluded parent counts. Prints one JSON object on stdout.
+
+```bash
+./bin/resticle -c /home/mike/.cache/foo
+# {"path":"...","included":false,"excluded":true,"hit_path":"...","pattern":"...","exclude_file":"...","pattern_count":N,"exclude_file_exists":true}
+```
+
+Exit `0` included, `2` excluded, `1` error.
 
 ## Build
 

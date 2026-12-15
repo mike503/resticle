@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,6 +129,17 @@ func resolveExcludeFile(fileFlag string) (string, error) {
 	return excludefile.DefaultPath()
 }
 
+type checkJSON struct {
+	Path           string `json:"path"`
+	Included       bool   `json:"included"`
+	Excluded       bool   `json:"excluded"`
+	HitPath        string `json:"hit_path,omitempty"`
+	Pattern        string `json:"pattern,omitempty"`
+	ExcludeFile    string `json:"exclude_file"`
+	PatternCount   int    `json:"pattern_count"`
+	ExcludeFileOK  bool   `json:"exclude_file_exists"`
+}
+
 func runCheck(excludeFile, target string) int {
 	abs, err := filepath.Abs(target)
 	if err != nil {
@@ -135,36 +147,46 @@ func runCheck(excludeFile, target string) int {
 		return 1
 	}
 
-	var patterns []string
+	out := checkJSON{
+		Path:        abs,
+		Included:    true,
+		Excluded:    false,
+		ExcludeFile: excludeFile,
+	}
+
 	doc, err := excludefile.OpenRead(excludeFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fmt.Printf("INCLUDED  %s\n", abs)
-			fmt.Fprintf(os.Stderr, "(no exclude file %s — nothing excluded)\n", excludeFile)
-			return 0
+			out.ExcludeFileOK = false
+			return writeCheckJSON(out, 0)
 		}
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
-	patterns = doc.Patterns()
-	m := pattern.NewMatcher(patterns)
-	r := pattern.Check(m, abs)
+	out.ExcludeFile = doc.Path
+	out.ExcludeFileOK = true
+	patterns := doc.Patterns()
+	out.PatternCount = len(patterns)
 
-	if !r.Excluded {
-		fmt.Printf("INCLUDED  %s\n", abs)
-		fmt.Fprintf(os.Stderr, "file: %s (%d patterns)\n", doc.Path, len(patterns))
-		return 0
+	r := pattern.Check(pattern.NewMatcher(patterns), abs)
+	if r.Excluded {
+		out.Included = false
+		out.Excluded = true
+		out.HitPath = r.HitPath
+		out.Pattern = r.Pattern
+		return writeCheckJSON(out, 2)
 	}
+	return writeCheckJSON(out, 0)
+}
 
-	fmt.Printf("EXCLUDED  %s\n", abs)
-	if r.HitPath != abs {
-		fmt.Printf("  because ancestor excluded: %s\n", r.HitPath)
+func writeCheckJSON(out checkJSON, code int) int {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(out); err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
 	}
-	if r.Pattern != "" {
-		fmt.Printf("  pattern: %s\n", r.Pattern)
-	}
-	fmt.Fprintf(os.Stderr, "file: %s\n", doc.Path)
-	return 2
+	return code
 }
 
 func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) {
@@ -234,7 +256,7 @@ explored root sync with checkboxes; other lines are left untouched on save.
 Flags:
   -f, --file PATH    exclude file (default: $RESTICLE_FILE or
                      ~/.config/resticle/excludes.txt)
-  -c, --check PATH   print whether PATH would be included or excluded
+  -c, --check PATH   JSON on stdout: whether PATH is included/excluded
                      (exit 0 = included, 2 = excluded, 1 = error)
   -V, --version      print versions
   -h, --help         show this help
