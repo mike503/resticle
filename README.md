@@ -20,7 +20,7 @@ See [`config.example.yml`](config.example.yml). Keep it `0600` if it holds passw
 exclude_file: excludes.txt
 
 # hostname: optional override (default: machine hostname)
-output: plain   # or json — also RESTICLE_OUTPUT / --json / --plain
+output: plain   # or json — also RESTICLE_OUTPUT / --output
 
 restic:
   # path: /usr/local/bin/restic   # optional PATH override
@@ -47,18 +47,18 @@ backup:
 ## Commands
 
 ```bash
-resticle [--config PATH] [--json|--plain] <command> …
+resticle [--config PATH] [--output plain|json] <command> …
 ```
 
 | Command | What |
 |---------|------|
 | `excludes [root]` | ncdu-style TUI over the exclude file |
-| `check -c PATH` | include/exclude for one path |
+| `check -c PATH` | would path be included/excluded |
 | `backup` | loop each repo → one `restic backup` with all sources |
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
 
-**Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--json` / `--plain` (CLI wins).
+**Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--output` (CLI wins).
 In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
 (`{"event":"restic","repo":"…","stream":"stderr","message":"…"}`); restic is
 also invoked with `--json` so its status objects appear as `data`.
@@ -85,13 +85,13 @@ sync with the tree. Lock: `.<file>.tmp` (nano-style).
 ### Check
 
 ```bash
-resticle --json check -c /home/mike/.cache/foo
-# {"path":"...","result":"exclude","hit_path":"...","pattern":"...","meta":{…}}
-resticle --plain check -c /home/mike/.cache/foo
+resticle --output json check -c /home/mike/.cache/foo
+# {"path":"...","result":"exclude",...}   # result values stay include|exclude
+resticle --output plain check -c /home/mike/.cache/foo
 # exclude  /home/mike/.cache/foo
 ```
 
-Exit `0` include, `2` exclude, `1` error.
+Exit `0` included, `2` excluded, `1` error.
 
 ### Backup
 

@@ -17,8 +17,8 @@ const (
 	JSON  Mode = "json"
 )
 
-// Resolve picks output mode. Precedence: cliForce > RESTICLE_OUTPUT > config > plain.
-// cliForce is "" | "json" | "plain".
+// Resolve picks output mode. Precedence: cli (--output) > RESTICLE_OUTPUT > config > plain.
+// cliForce is "" | "json" | "plain" (from --output).
 func Resolve(cliForce string, configOutput string) Mode {
 	if m, ok := parse(cliForce); ok {
 		return m
@@ -30,6 +30,12 @@ func Resolve(cliForce string, configOutput string) Mode {
 		return m
 	}
 	return Plain
+}
+
+// Valid reports whether s is a recognized output mode name.
+func Valid(s string) bool {
+	_, ok := parse(s)
+	return ok
 }
 
 func parse(s string) (Mode, bool) {

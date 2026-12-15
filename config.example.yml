@@ -6,7 +6,7 @@ exclude_file: excludes.txt
 # Optional. If omitted, uses the machine hostname.
 # hostname: homelab
 
-# plain (default) | json — overridden by RESTICLE_OUTPUT or --json/--plain
+# plain (default) | json — overridden by RESTICLE_OUTPUT or --output
 output: plain
 
 restic:

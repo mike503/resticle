@@ -32,7 +32,7 @@ func run(args []string) int {
 		return 0
 	}
 
-	// Collect all leading global flags first so `resticle -V --json` works.
+	// Collect all leading global flags first so `resticle -V --output json` works.
 	configFlag := ""
 	cliOutput := "" // "json" | "plain" | ""
 	wantHelp := false
@@ -47,11 +47,24 @@ func run(args []string) int {
 		case a == "-V" || a == "--version":
 			wantVersion = true
 			i++
-		case a == "--json":
-			cliOutput = "json"
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
 			i++
-		case a == "--plain":
-			cliOutput = "plain"
+			cliOutput = args[i]
+			if !output.Valid(cliOutput) {
+				fmt.Fprintf(os.Stderr, "resticle: invalid --output %q (want plain|json)\n", cliOutput)
+				return 1
+			}
+			i++
+		case strings.HasPrefix(a, "--output="):
+			cliOutput = strings.TrimPrefix(a, "--output=")
+			if !output.Valid(cliOutput) {
+				fmt.Fprintf(os.Stderr, "resticle: invalid --output %q (want plain|json)\n", cliOutput)
+				return 1
+			}
 			i++
 		case a == "--config":
 			if i+1 >= len(args) {
@@ -159,10 +172,15 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 			}
 			i++
 			fileFlag = args[i]
-		case a == "--json":
-			mode = output.JSON
-		case a == "--plain":
-			mode = output.Plain
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
+			i++
+			mode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
 		case len(a) > 0 && a[0] == '-':
 			fmt.Fprintf(os.Stderr, "resticle excludes: unknown flag %s\n", a)
 			return 1
@@ -249,10 +267,15 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 			}
 			i++
 			checkPath = args[i]
-		case a == "--json":
-			mode = output.JSON
-		case a == "--plain":
-			mode = output.Plain
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
+			i++
+			mode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
 		case len(a) > 0 && a[0] == '-':
 			fmt.Fprintf(os.Stderr, "resticle check: unknown flag %s\n", a)
 			return 1
@@ -294,10 +317,15 @@ func cmdBackup(configFlag string, mode output.Mode, args []string) int {
 			repo = args[i]
 		case a == "-n" || a == "--dry-run":
 			dryRun = true
-		case a == "--json":
-			mode = output.JSON
-		case a == "--plain":
-			mode = output.Plain
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
+			i++
+			mode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
 		case len(a) > 0 && a[0] == '-':
 			fmt.Fprintf(os.Stderr, "resticle backup: unknown flag %s\n", a)
 			return 1
@@ -478,15 +506,14 @@ Usage:
 
 Commands:
   excludes [root]     interactive exclude-file editor (ncdu-style)
-  check -c PATH       would PATH be include/exclude
+  check -c PATH       would PATH be included/excluded
   backup              run restic backup for each repository
   help                show this help
 
 Global:
   --config PATH       config.yml (default: $RESTICLE_CONFIG or
                       ~/.config/resticle/config.yml)
-  --json              JSON output (overrides config/env)
-  --plain             plain output (overrides config/env)
+  --output MODE       plain (default) | json
   -V, --version
   -h, --help
 
@@ -494,9 +521,6 @@ Environment:
   RESTICLE_CONFIG          config.yml path
   RESTICLE_EXCLUDES_FILE   default excludes path (no config)
   RESTICLE_OUTPUT          json | plain
-
-Config:
-  output: plain | json     (default plain)
 
 Default config path:
   %s
@@ -512,24 +536,24 @@ Usage:
   resticle excludes [flags] [root]
 
 Flags:
-  -f, --file PATH   exclude file (overrides config exclude_file)
-  --json / --plain  output mode for the post-TUI result
+  -f, --file PATH     exclude file (overrides config exclude_file)
+  --output plain|json post-TUI result format
 `
 }
 
 func checkHelp() string {
-	return `resticle check — one-off path include/exclude query
+	return `resticle check — one-off path included/excluded query
 
 Usage:
   resticle check -c PATH
   resticle check PATH
 
 Flags:
-  -c, --check PATH  path to evaluate
-  -f, --file PATH   exclude file (overrides config)
-  --json / --plain  output mode (default from config/env; check often used with --json)
+  -c, --check PATH    path to evaluate
+  -f, --file PATH     exclude file (overrides config)
+  --output plain|json output format (JSON result stays include|exclude)
 
-Exit: 0 include, 2 exclude, 1 error
+Exit: 0 included, 2 excluded, 1 error
 `
 }
 
@@ -544,8 +568,8 @@ all sources. Repo location/password are passed via environment variables
 (not argv).
 
 Flags:
-  --repo NAME       only this repository
-  -n, --dry-run     pass --dry-run to restic; print loop plan
-  --json / --plain  NDJSON events (repo_start/repo_done/summary) or plain logs
+  --repo NAME         only this repository
+  -n, --dry-run       pass --dry-run to restic; print loop plan
+  --output plain|json NDJSON events or plain logs
 `
 }
