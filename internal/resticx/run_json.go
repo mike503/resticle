@@ -75,7 +75,7 @@ func pumpJSONLines(r io.Reader, repo, stream string) {
 			Repo:   repo,
 			Stream: stream,
 		}
-		if stream == "stdout" && len(line) > 0 && line[0] == '{' {
+		if len(line) > 0 && line[0] == '{' && json.Valid([]byte(line)) {
 			ev.Data = json.RawMessage(line)
 		} else {
 			ev.Message = line
