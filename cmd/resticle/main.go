@@ -129,14 +129,18 @@ func resolveExcludeFile(fileFlag string) (string, error) {
 	return excludefile.DefaultPath()
 }
 
+type checkMetaJSON struct {
+	ExcludeFile  string `json:"exclude_file"`
+	PatternCount int    `json:"pattern_count"`
+	FileExists   bool   `json:"exclude_file_exists"`
+}
+
 type checkJSON struct {
-	Path          string `json:"path"`
-	Result        string `json:"result"` // "include" or "exclude"
-	HitPath       string `json:"hit_path,omitempty"`
-	Pattern       string `json:"pattern,omitempty"`
-	ExcludeFile   string `json:"exclude_file"`
-	PatternCount  int    `json:"pattern_count"`
-	ExcludeFileOK bool   `json:"exclude_file_exists"`
+	Path    string        `json:"path"`
+	Result  string        `json:"result"` // "include" or "exclude"
+	HitPath string        `json:"hit_path,omitempty"`
+	Pattern string        `json:"pattern,omitempty"`
+	Meta    checkMetaJSON `json:"meta"`
 }
 
 func runCheck(excludeFile, target string) int {
@@ -147,24 +151,28 @@ func runCheck(excludeFile, target string) int {
 	}
 
 	out := checkJSON{
-		Path:        abs,
-		Result:      "include",
-		ExcludeFile: excludeFile,
+		Path:   abs,
+		Result: "include",
+		Meta: checkMetaJSON{
+			ExcludeFile: excludeFile,
+			FileExists:  false,
+		},
 	}
 
 	doc, err := excludefile.OpenRead(excludeFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			out.ExcludeFileOK = false
 			return writeCheckJSON(out, 0)
 		}
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
-	out.ExcludeFile = doc.Path
-	out.ExcludeFileOK = true
 	patterns := doc.Patterns()
-	out.PatternCount = len(patterns)
+	out.Meta = checkMetaJSON{
+		ExcludeFile:  doc.Path,
+		PatternCount: len(patterns),
+		FileExists:   true,
+	}
 
 	r := pattern.Check(pattern.NewMatcher(patterns), abs)
 	if r.Excluded {
