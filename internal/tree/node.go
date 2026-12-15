@@ -7,6 +7,12 @@ import (
 	"strings"
 )
 
+// Excluder decides whether a path is excluded by base/global patterns.
+type Excluder interface {
+	Excludes(path string) bool
+	MatchingPattern(path string) string
+}
+
 // Node is one filesystem entry in the selection tree.
 // Children are loaded lazily via EnsureChildren.
 type Node struct {
@@ -18,26 +24,40 @@ type Node struct {
 	Parent   *Node
 	Children []*Node
 
+	// BaseExcluded is true when a base exclude pattern matched this path
+	// (or an ancestor). These nodes start unchecked and cannot be re-included
+	// from the TUI without editing the base exclude file (or a future ! line).
+	BaseExcluded bool
+	// BasePattern is the pattern that caused BaseExcluded (hint for UI).
+	BasePattern string
+	// Explicit is true when the user directly set this node's state (toggle).
+	// Parents that only became Unchecked via bubbling are not Explicit, so
+	// denylist generation expands them instead of excluding the whole dir.
+	Explicit bool
+
 	// childrenLoaded is true once we have attempted to read the directory.
 	childrenLoaded bool
 	// loadErr is set when reading the directory failed (permission, etc.).
 	loadErr error
 	// sizeExact is true when Size reflects a full recursive walk of this subtree.
 	sizeExact bool
+
+	excluder Excluder
 }
 
 // Root creates a checked root node for an absolute path.
-func Root(absPath string) (*Node, error) {
+func Root(absPath string, ex Excluder) (*Node, error) {
 	absPath = filepath.Clean(absPath)
 	info, err := os.Lstat(absPath)
 	if err != nil {
 		return nil, err
 	}
 	n := &Node{
-		Name:  filepath.Base(absPath),
-		Path:  absPath,
-		IsDir: info.IsDir(),
-		State: Checked,
+		Name:     filepath.Base(absPath),
+		Path:     absPath,
+		IsDir:    info.IsDir(),
+		State:    Checked,
+		excluder: ex,
 	}
 	if absPath == "/" {
 		n.Name = "/"
@@ -46,7 +66,23 @@ func Root(absPath string) (*Node, error) {
 		n.Size = info.Size()
 		n.sizeExact = true
 	}
+	n.applyBaseExclude()
 	return n, nil
+}
+
+func (n *Node) applyBaseExclude() {
+	if n.Parent != nil && n.Parent.BaseExcluded {
+		n.BaseExcluded = true
+		n.BasePattern = n.Parent.BasePattern
+		n.State = Unchecked
+		return
+	}
+	if n.excluder == nil || !n.excluder.Excludes(n.Path) {
+		return
+	}
+	n.BaseExcluded = true
+	n.BasePattern = n.excluder.MatchingPattern(n.Path)
+	n.State = Unchecked
 }
 
 // EnsureChildren loads direct children if this is a directory and not yet loaded.
@@ -75,16 +111,18 @@ func (n *Node) EnsureChildren() error {
 			continue
 		}
 		child := &Node{
-			Name:   e.Name(),
-			Path:   filepath.Join(n.Path, e.Name()),
-			IsDir:  e.IsDir(),
-			State:  inheritState(n.State),
-			Parent: n,
+			Name:     e.Name(),
+			Path:     filepath.Join(n.Path, e.Name()),
+			IsDir:    e.IsDir(),
+			State:    inheritState(n.State),
+			Parent:   n,
+			excluder: n.excluder,
 		}
 		if !e.IsDir() {
 			child.Size = info.Size()
 			child.sizeExact = true
 		}
+		child.applyBaseExclude()
 		children = append(children, child)
 	}
 	sort.Slice(children, func(i, j int) bool {
@@ -95,6 +133,8 @@ func (n *Node) EnsureChildren() error {
 	})
 	n.Children = children
 	n.recomputeSizeFromChildren()
+	n.recomputeStateFromChildren()
+	n.bubbleUp()
 	return nil
 }
 
@@ -110,8 +150,12 @@ func inheritState(parent State) State {
 
 // Toggle flips this node's selection and propagates to descendants and ancestors.
 // Checked/Partial → Unchecked; Unchecked → Checked.
+// Base-excluded nodes cannot be toggled to included.
 func (n *Node) Toggle() {
 	if n == nil {
+		return
+	}
+	if n.BaseExcluded {
 		return
 	}
 	switch n.State {
@@ -124,21 +168,34 @@ func (n *Node) Toggle() {
 
 // SetState sets this node (and loaded descendants) to Checked or Unchecked,
 // then recomputes ancestors. Partial is not a valid target.
+// Base-excluded nodes stay unchecked.
 func (n *Node) SetState(s State) {
 	if n == nil || s == Partial {
 		return
 	}
-	n.setRecursive(s)
+	if n.BaseExcluded {
+		s = Unchecked
+	}
+	n.Explicit = !n.BaseExcluded
+	n.setRecursive(s, true)
 	n.bubbleUp()
 }
 
-func (n *Node) setRecursive(s State) {
-	n.State = s
+func (n *Node) setRecursive(s State, rootOfSet bool) {
+	if n.BaseExcluded {
+		n.State = Unchecked
+		n.Explicit = false
+	} else {
+		n.State = s
+		if !rootOfSet {
+			n.Explicit = false
+		}
+	}
 	if !n.childrenLoaded {
 		return
 	}
 	for _, c := range n.Children {
-		c.setRecursive(s)
+		c.setRecursive(s, false)
 	}
 }
 
@@ -150,6 +207,10 @@ func (n *Node) bubbleUp() {
 
 func (n *Node) recomputeStateFromChildren() {
 	if !n.childrenLoaded || len(n.Children) == 0 {
+		return
+	}
+	if n.BaseExcluded {
+		n.State = Unchecked
 		return
 	}
 	var sawChecked, sawUnchecked, sawPartial bool
@@ -166,10 +227,14 @@ func (n *Node) recomputeStateFromChildren() {
 	switch {
 	case sawPartial || (sawChecked && sawUnchecked):
 		n.State = Partial
+		n.Explicit = false
 	case sawChecked && !sawUnchecked:
 		n.State = Checked
+		n.Explicit = false
 	case sawUnchecked && !sawChecked:
 		n.State = Unchecked
+		// Bubbled full-exclude is not an explicit user choice on this node.
+		n.Explicit = false
 	}
 }
 

@@ -12,15 +12,19 @@ backup-scope tool (read-only auditor + restic-as-oracle come later).
 ```bash
 make build
 ./bin/resticle /home/mike
-# or write patterns out:
-./bin/resticle -o ./manual.exclude /home/mike
+# honor global patterns (same as restic --exclude-file):
+./bin/resticle -e excludes.txt /home/mike
+# write only the manual (checkbox) excludes; base file is never modified:
+./bin/resticle -e excludes.txt -o ./manual.exclude /home/mike
 ```
 
-Then feed the file to restic:
+Then feed **both** files to restic (base first, manual last so `!` lines can cancel):
 
 ```bash
-restic backup --exclude-file=./manual.exclude /home/mike
+restic backup --exclude-file=excludes.txt --exclude-file=./manual.exclude /home/mike
 ```
+
+A line like `nobackup` in `excludes.txt` marks every path component named `nobackup` as `[#]` in the tree (locked; edit the base file to change). Manual `-o` output omits those paths.
 
 ## Keys
 
@@ -37,6 +41,8 @@ restic backup --exclude-file=./manual.exclude /home/mike
 
 Everything starts **included** (fail toward backing up). Uncheck folders or
 files to exclude them. A parent with mixed children shows as partial `[-]`.
+Nodes matching `--exclude-file` / `--exclude` show as `[#]` with the pattern
+hint and cannot be toggled on in the TUI.
 
 ## Pattern rules (denylist)
 

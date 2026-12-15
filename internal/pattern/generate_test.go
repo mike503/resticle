@@ -18,7 +18,7 @@ func TestGenerateDenylistMinimal(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "mixed", "no.txt"), "n")
 	mustWrite(t, filepath.Join(dir, "mixed", "yes", "y.txt"), "y")
 
-	root, err := tree.Root(dir)
+	root, err := tree.Root(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,13 +66,37 @@ func TestGenerateDenylistMinimal(t *testing.T) {
 func TestGenerateDenylistAllIncluded(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "a"), "a")
-	root, err := tree.Root(dir)
+	root, err := tree.Root(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = root.EnsureChildren()
 	if got := GenerateDenylist(root); len(got) != 0 {
 		t.Fatalf("want empty, got %v", got)
+	}
+}
+
+func TestGenerateDenylistSkipsBaseExcluded(t *testing.T) {
+	dir := t.TempDir()
+	mustMkdir(t, filepath.Join(dir, "nobackup"))
+	mustWrite(t, filepath.Join(dir, "nobackup", "x"), "x")
+	mustMkdir(t, filepath.Join(dir, "drop"))
+	mustWrite(t, filepath.Join(dir, "drop", "y"), "y")
+
+	m := NewMatcher([]string{"nobackup"})
+	root, err := tree.Root(dir, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = root.EnsureChildren()
+	for _, c := range root.Children {
+		if c.Name == "drop" {
+			c.SetState(tree.Unchecked)
+		}
+	}
+	got := GenerateDenylist(root)
+	if len(got) != 1 || filepath.Base(got[0]) != "drop" {
+		t.Fatalf("want only drop, got %v", got)
 	}
 }
 

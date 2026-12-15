@@ -26,6 +26,9 @@ const (
 type Config struct {
 	RootPath   string
 	OutputPath string // where to write exclude patterns on save; empty = stdout on save
+	// BasePatterns are restic-style patterns from --exclude / --exclude-file.
+	// Matching paths start excluded and are omitted from the manual exclude file.
+	BasePatterns []string
 }
 
 // Result is returned after the TUI exits.
@@ -61,6 +64,7 @@ var (
 	styleStatus  = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
 	styleErr     = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	styleDir     = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
+	styleBase    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 )
 
 type keyMap struct {
@@ -93,7 +97,11 @@ func defaultKeys() keyMap {
 
 // Run starts the TUI and blocks until exit.
 func Run(cfg Config) (Result, error) {
-	root, err := tree.Root(cfg.RootPath)
+	var ex tree.Excluder
+	if len(cfg.BasePatterns) > 0 {
+		ex = pattern.NewMatcher(cfg.BasePatterns)
+	}
+	root, err := tree.Root(cfg.RootPath, ex)
 	if err != nil {
 		return Result{}, err
 	}
@@ -106,7 +114,14 @@ func Run(cfg Config) (Result, error) {
 		cwd:  root,
 		sort: sortByName,
 	}
-	m.status = "space toggle · w write excludes · q quit"
+	switch {
+	case len(cfg.BasePatterns) == 1:
+		m.status = "1 base pattern loaded · [#] = excluded by base file"
+	case len(cfg.BasePatterns) > 1:
+		m.status = fmt.Sprintf("%d base patterns loaded · [#] = excluded by base file", len(cfg.BasePatterns))
+	default:
+		m.status = "space toggle · w write excludes · q quit"
+	}
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
 	if err != nil {
@@ -273,6 +288,14 @@ func (m *model) toggleCursor() {
 	if n == nil {
 		return
 	}
+	if n.BaseExcluded {
+		pat := n.BasePattern
+		if pat == "" {
+			pat = "base exclude"
+		}
+		m.status = styleErr.Render(fmt.Sprintf("%s locked by base pattern %q (edit the exclude file)", n.Name, pat))
+		return
+	}
 	n.Toggle()
 	m.status = fmt.Sprintf("%s → %s", n.Name, n.State.Symbol())
 }
@@ -280,6 +303,10 @@ func (m *model) toggleCursor() {
 func (m *model) setCursor(s tree.State) {
 	n := m.cursorNode()
 	if n == nil {
+		return
+	}
+	if n.BaseExcluded {
+		m.toggleCursor()
 		return
 	}
 	n.SetState(s)
@@ -393,11 +420,19 @@ func (m model) View() string {
 }
 
 func formatEntry(n *tree.Node) string {
-	sym := stateStyle(n.State).Render(n.State.Symbol())
+	var sym string
+	if n.BaseExcluded {
+		sym = styleBase.Render(tree.BaseSymbol())
+	} else {
+		sym = stateStyle(n.State).Render(n.State.Symbol())
+	}
 	size := formatSize(n.Size)
 	name := n.Name
 	if n.IsDir {
 		name = styleDir.Render(name + "/")
+	}
+	if n.BaseExcluded && n.BasePattern != "" {
+		name = name + styleBase.Render("  ← "+n.BasePattern)
 	}
 	return fmt.Sprintf("  %s  %8s  %s", sym, size, name)
 }

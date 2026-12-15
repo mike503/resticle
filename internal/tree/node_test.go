@@ -13,7 +13,7 @@ func TestTogglePropagatesAndBubbles(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "a", "keep.txt"), []byte("k"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "c"), []byte("y"), 0o644)
 
-	root, err := Root(dir)
+	root, err := Root(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestSkipSymlinks(t *testing.T) {
 	_ = os.WriteFile(target, []byte("x"), 0o644)
 	_ = os.Symlink(target, filepath.Join(dir, "link"))
 
-	root, err := Root(dir)
+	root, err := Root(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,4 +78,69 @@ func TestSkipSymlinks(t *testing.T) {
 			t.Fatal("symlink should be skipped")
 		}
 	}
+}
+
+func TestBaseExcludeAppliesEverywhere(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "a", "nobackup", "deep"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "a", "nobackup", "deep", "f"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("k"), 0o644)
+
+	ex := stubExcluder{pat: "nobackup"}
+	root, err := Root(dir, ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = root.EnsureChildren()
+	var a *Node
+	for _, c := range root.Children {
+		if c.Name == "a" {
+			a = c
+		}
+	}
+	_ = a.EnsureChildren()
+	var nb *Node
+	for _, c := range a.Children {
+		if c.Name == "nobackup" {
+			nb = c
+		}
+	}
+	if nb == nil || !nb.BaseExcluded || nb.State != Unchecked {
+		t.Fatalf("nobackup should be base-excluded, got %+v", nb)
+	}
+	nb.Toggle()
+	if nb.State != Unchecked {
+		t.Fatal("base-excluded must not toggle to included")
+	}
+	_ = nb.EnsureChildren()
+	if len(nb.Children) == 0 || !nb.Children[0].BaseExcluded {
+		t.Fatal("children under base-excluded dir should inherit")
+	}
+}
+
+type stubExcluder struct{ pat string }
+
+func (s stubExcluder) Excludes(path string) bool {
+	return filepath.Base(path) == s.pat || pathContainsComponent(path, s.pat)
+}
+
+func (s stubExcluder) MatchingPattern(path string) string {
+	if s.Excludes(path) {
+		return s.pat
+	}
+	return ""
+}
+
+func pathContainsComponent(path, name string) bool {
+	for path != "/" && path != "." && path != "" {
+		if filepath.Base(path) == name {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			break
+		}
+		path = parent
+	}
+	return false
 }

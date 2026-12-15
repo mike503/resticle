@@ -28,27 +28,47 @@ func GenerateDenylist(root *tree.Node) []string {
 }
 
 func collectDenylist(n *tree.Node, out *[]string) {
+	// Base-pattern exclusions belong in base_exclude_files, not the manual file.
+	if n.BaseExcluded {
+		return
+	}
 	switch n.State {
 	case tree.Checked:
 		return
 	case tree.Unchecked:
-		*out = append(*out, anchored(n.Path))
-		return
-	case tree.Partial:
-		// Need children to expand partials. If not loaded, treat as checked
-		// (fail toward backup — we cannot invent excludes for unknown kids).
-		if err := n.EnsureChildren(); err != nil || len(n.Children) == 0 {
+		// Explicit user exclude of this node → one anchored pattern.
+		// If Unchecked only via bubbling (e.g. mix of base + manual kids),
+		// expand so we don't manually exclude the whole parent.
+		if n.Explicit || !n.ChildrenLoaded() {
+			*out = append(*out, anchored(n.Path))
 			return
 		}
-		for _, c := range n.Children {
-			switch c.State {
-			case tree.Unchecked:
+		collectUncheckedChildren(n, out)
+		return
+	case tree.Partial:
+		collectUncheckedChildren(n, out)
+	}
+}
+
+func collectUncheckedChildren(n *tree.Node, out *[]string) {
+	if err := n.EnsureChildren(); err != nil || len(n.Children) == 0 {
+		return
+	}
+	for _, c := range n.Children {
+		if c.BaseExcluded {
+			continue
+		}
+		switch c.State {
+		case tree.Unchecked:
+			if c.Explicit || !c.ChildrenLoaded() || !c.IsDir {
 				*out = append(*out, anchored(c.Path))
-			case tree.Partial:
+			} else {
 				collectDenylist(c, out)
-			case tree.Checked:
-				// nothing
 			}
+		case tree.Partial:
+			collectDenylist(c, out)
+		case tree.Checked:
+			// nothing
 		}
 	}
 }

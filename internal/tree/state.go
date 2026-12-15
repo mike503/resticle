@@ -38,3 +38,8 @@ func (s State) Symbol() string {
 		return "[?]"
 	}
 }
+
+// BaseSymbol is shown for nodes excluded by a base/global pattern file.
+func BaseSymbol() string {
+	return "[#]"
+}

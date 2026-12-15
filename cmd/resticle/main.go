@@ -22,6 +22,8 @@ func main() {
 func run(args []string) int {
 	root := "."
 	outPath := ""
+	var excludeFiles []string
+	var excludes []string
 	showVersion := false
 	showHelp := false
 
@@ -39,6 +41,20 @@ func run(args []string) int {
 			}
 			i++
 			outPath = args[i]
+		case a == "-e" || a == "--exclude-file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: -e requires a path")
+				return 1
+			}
+			i++
+			excludeFiles = append(excludeFiles, args[i])
+		case a == "--exclude":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --exclude requires a pattern")
+				return 1
+			}
+			i++
+			excludes = append(excludes, args[i])
 		case a == "--":
 			if i+1 < len(args) {
 				root = args[i+1]
@@ -67,9 +83,17 @@ func run(args []string) int {
 		return 1
 	}
 
+	basePatterns, err := pattern.LoadExcludeFiles(excludeFiles)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
+	}
+	basePatterns = append(basePatterns, excludes...)
+
 	res, err := tui.Run(tui.Config{
-		RootPath:   abs,
-		OutputPath: outPath,
+		RootPath:     abs,
+		OutputPath:   outPath,
+		BasePatterns: basePatterns,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
@@ -100,10 +124,17 @@ Explore a directory tree with Arq-style tri-state checkboxes and write a
 restic --exclude-file from the selection. Everything starts included
 (fail toward backing up). Uncheck paths to exclude them.
 
+Base/global patterns (--exclude-file / --exclude) are applied everywhere,
+same rules as restic: unanchored names match a full path component at any
+depth, so "nobackup" excludes …/nobackup and its contents. Those nodes show
+as [#] and are not written into the manual output file.
+
 Flags:
-  -o, --output PATH   write exclude patterns to PATH (keeps PATH.prev)
-  -V, --version       print resticle and verified restic versions
-  -h, --help          show this help
+  -e, --exclude-file PATH   restic exclude file (repeatable; never written)
+      --exclude PATTERN     one restic exclude pattern (repeatable)
+  -o, --output PATH         write manual exclude patterns to PATH (keeps .prev)
+  -V, --version             print resticle and verified restic versions
+  -h, --help                show this help
 
 Keys:
   ↑/↓ or j/k     move
@@ -116,8 +147,8 @@ Keys:
   q              quit without writing
 
 Examples:
-  resticle /home/mike
-  resticle -o /tmp/manual.exclude /
+  resticle -e excludes.txt /home/mike
+  resticle -e excludes.txt --exclude '*.log' -o manual.exclude /
   resticle --version
 `)
 }
