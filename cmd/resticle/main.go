@@ -32,17 +32,21 @@ func run(args []string) int {
 		return 0
 	}
 
+	// Collect all leading global flags first so `resticle -V --json` works.
 	configFlag := ""
 	cliOutput := "" // "json" | "plain" | ""
+	wantHelp := false
+	wantVersion := false
 	i := 0
 	for i < len(args) {
 		a := args[i]
 		switch {
 		case a == "-h" || a == "--help":
-			printHelp()
-			return 0
+			wantHelp = true
+			i++
 		case a == "-V" || a == "--version":
-			return printVersion(resolveMode(cliOutput, configFlag))
+			wantVersion = true
+			i++
 		case a == "--json":
 			cliOutput = "json"
 			i++
@@ -65,12 +69,19 @@ func run(args []string) int {
 		}
 	}
 haveCmd:
+	mode := resolveMode(cliOutput, configFlag)
+	if wantHelp {
+		printHelp()
+		return 0
+	}
+	if wantVersion {
+		return printVersion(mode)
+	}
 	if i >= len(args) {
 		printHelp()
 		return 0
 	}
 
-	mode := resolveMode(cliOutput, configFlag)
 	cmd := args[i]
 	rest := args[i+1:]
 	switch cmd {

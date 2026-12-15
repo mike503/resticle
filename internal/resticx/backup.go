@@ -87,6 +87,9 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		if opt.DryRun {
 			args = append(args, "--dry-run")
 		}
+		if opt.Mode.IsJSON() {
+			args = append(args, "--json")
+		}
 		if cfg.Hostname != "" {
 			args = append(args, "--host", cfg.Hostname)
 		}
@@ -102,7 +105,12 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 			fmt.Fprintf(os.Stderr, "resticle: exec %s %v\n", bin, redactArgs(args))
 		}
 
-		code, err := Run(bin, env, args...)
+		var code int
+		if opt.Mode.IsJSON() {
+			code, err = RunJSON(bin, env, name, args...)
+		} else {
+			code, err = Run(bin, env, args...)
+		}
 		if err != nil {
 			c := 1
 			emitRepoDone(opt.Mode, name, repo.Location, &c, err.Error())

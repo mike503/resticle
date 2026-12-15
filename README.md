@@ -59,6 +59,9 @@ resticle [--config PATH] [--json|--plain] <command> …
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
 
 **Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--json` / `--plain` (CLI wins).
+In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
+(`{"event":"restic","repo":"…","stream":"stderr","message":"…"}`); restic is
+also invoked with `--json` so its status objects appear as `data`.
 
 | Env | Purpose |
 |-----|---------|
