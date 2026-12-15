@@ -64,6 +64,7 @@ func Lookup(binary string) (string, error) {
 const autoUpdateInterval = 7 * 24 * time.Hour
 
 // MaybeSelfUpdate runs `restic self-update` if enabled and the stamp is stale.
+// If the binary (or its directory) is not writable, prints a warning and skips.
 func MaybeSelfUpdate(cfg *config.Config) error {
 	if !cfg.Restic.AutoUpdateEnabled() {
 		return nil
@@ -76,6 +77,10 @@ func MaybeSelfUpdate(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	if !writableForReplace(bin) {
+		fmt.Fprintf(os.Stderr, "resticle: cannot self-update %s (not writable); skipping\n", bin)
+		return nil
+	}
 	fmt.Fprintf(os.Stderr, "resticle: restic self-update (%s)\n", bin)
 	code, err := Run(bin, os.Environ(), "self-update")
 	if err != nil {
@@ -85,6 +90,25 @@ func MaybeSelfUpdate(cfg *config.Config) error {
 		return fmt.Errorf("restic self-update exited %d", code)
 	}
 	return os.WriteFile(stamp, []byte(time.Now().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+// writableForReplace reports whether we can replace the binary in place
+// (write the file and its parent directory — self-update typically renames).
+func writableForReplace(bin string) bool {
+	f, err := os.OpenFile(bin, os.O_WRONLY, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	dir := filepath.Dir(bin)
+	tf, err := os.CreateTemp(dir, ".resticle-write-test-*")
+	if err != nil {
+		return false
+	}
+	name := tf.Name()
+	_ = tf.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 func stampFresh(path string, maxAge time.Duration) (bool, error) {

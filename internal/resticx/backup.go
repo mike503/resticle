@@ -25,8 +25,10 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		return 1
 	}
 
-	if err := MaybeSelfUpdate(cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: self-update skipped: %v\n", err)
+	if !opt.DryRun {
+		if err := MaybeSelfUpdate(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "resticle: self-update skipped: %v\n", err)
+		}
 	}
 
 	bin, err := Lookup(cfg.ResticBinary())
