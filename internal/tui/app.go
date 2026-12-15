@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/mike503/resticle/internal/excludefile"
 	"github.com/mike503/resticle/internal/pattern"
 	"github.com/mike503/resticle/internal/tree"
 )
@@ -24,32 +24,30 @@ const (
 
 // Config controls the interactive explorer.
 type Config struct {
-	RootPath   string
-	OutputPath string // where to write exclude patterns on save; empty = stdout on save
-	// BasePatterns are restic-style patterns from --exclude / --exclude-file.
-	// Matching paths start excluded and are omitted from the manual exclude file.
-	BasePatterns []string
+	RootPath string
+	Doc      *excludefile.Doc
+	ReadOnly bool
+	Lock     *excludefile.Lock // released on exit when non-nil
 }
 
 // Result is returned after the TUI exits.
 type Result struct {
-	Patterns []string
-	WroteTo  string
-	Saved    bool
-	Aborted  bool
+	WroteTo string
+	Saved   bool
+	Aborted bool
 }
 
 type model struct {
 	cfg Config
 
-	root    *tree.Node
-	cwd     *tree.Node // directory currently being viewed
-	cursor  int
-	sort    sortMode
-	status  string
-	width   int
-	height  int
-	result  Result
+	root     *tree.Node
+	cwd      *tree.Node
+	cursor   int
+	sort     sortMode
+	status   string
+	width    int
+	height   int
+	result   Result
 	quitting bool
 }
 
@@ -65,19 +63,20 @@ var (
 	styleErr     = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	styleDir     = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
 	styleBase    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
+	styleRO      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
 )
 
 type keyMap struct {
-	Up       key.Binding
-	Down     key.Binding
-	Enter    key.Binding
-	Back     key.Binding
-	Toggle   key.Binding
-	Save     key.Binding
-	Sort     key.Binding
-	Quit     key.Binding
-	Include  key.Binding
-	Exclude  key.Binding
+	Up      key.Binding
+	Down    key.Binding
+	Enter   key.Binding
+	Back    key.Binding
+	Toggle  key.Binding
+	Save    key.Binding
+	Sort    key.Binding
+	Quit    key.Binding
+	Include key.Binding
+	Exclude key.Binding
 }
 
 func defaultKeys() keyMap {
@@ -87,7 +86,7 @@ func defaultKeys() keyMap {
 		Enter:   key.NewBinding(key.WithKeys("enter", "right", "l"), key.WithHelp("→/enter", "open")),
 		Back:    key.NewBinding(key.WithKeys("left", "h", "backspace"), key.WithHelp("←/h", "up dir")),
 		Toggle:  key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "toggle")),
-		Save:    key.NewBinding(key.WithKeys("w", "s"), key.WithHelp("w", "write excludes")),
+		Save:    key.NewBinding(key.WithKeys("w", "s"), key.WithHelp("w", "write")),
 		Sort:    key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/size")),
 		Quit:    key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 		Include: key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
@@ -95,13 +94,25 @@ func defaultKeys() keyMap {
 	}
 }
 
-// Run starts the TUI and blocks until exit.
+// Run starts the TUI and blocks until exit. Releases cfg.Lock when done.
 func Run(cfg Config) (Result, error) {
+	defer func() {
+		if cfg.Lock != nil {
+			cfg.Lock.Release()
+		}
+	}()
+
+	globs, paths := cfg.Doc.SplitForRoot(cfg.RootPath)
 	var ex tree.Excluder
-	if len(cfg.BasePatterns) > 0 {
-		ex = pattern.NewMatcher(cfg.BasePatterns)
+	if len(globs) > 0 {
+		ex = pattern.NewMatcher(globs)
 	}
-	root, err := tree.Root(cfg.RootPath, ex)
+	var book tree.PathBook
+	if len(paths) > 0 {
+		book = excludefile.NewPathSet(paths)
+	}
+
+	root, err := tree.Root(cfg.RootPath, ex, book)
 	if err != nil {
 		return Result{}, err
 	}
@@ -114,14 +125,8 @@ func Run(cfg Config) (Result, error) {
 		cwd:  root,
 		sort: sortByName,
 	}
-	switch {
-	case len(cfg.BasePatterns) == 1:
-		m.status = "1 base pattern loaded · [#] = excluded by base file"
-	case len(cfg.BasePatterns) > 1:
-		m.status = fmt.Sprintf("%d base patterns loaded · [#] = excluded by base file", len(cfg.BasePatterns))
-	default:
-		m.status = "space toggle · w write excludes · q quit"
-	}
+	m.status = startupStatus(cfg, globs, paths)
+
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
 	if err != nil {
@@ -132,6 +137,22 @@ func Run(cfg Config) (Result, error) {
 		return Result{}, fmt.Errorf("unexpected model type")
 	}
 	return fm.result, nil
+}
+
+func startupStatus(cfg Config, globs, paths []string) string {
+	var parts []string
+	if cfg.ReadOnly {
+		parts = append(parts, styleRO.Render("READ-ONLY"))
+	}
+	parts = append(parts, filepath.Base(cfg.Doc.Path))
+	if n := len(globs); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d glob(s)", n))
+	}
+	if n := len(paths); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d path(s)", n))
+	}
+	parts = append(parts, "w save · q quit")
+	return strings.Join(parts, " · ")
 }
 
 func (m model) Init() tea.Cmd {
@@ -233,7 +254,6 @@ func sortEntries(kids []*tree.Node, mode sortMode) []*tree.Node {
 			return out[i].Size > out[j].Size
 		})
 	}
-	// name mode: already dirs-first name-sorted by EnsureChildren
 	return out
 }
 
@@ -284,6 +304,10 @@ func (m *model) leaveDir() {
 }
 
 func (m *model) toggleCursor() {
+	if m.cfg.ReadOnly {
+		m.status = styleErr.Render("read-only — cannot change selection")
+		return
+	}
 	n := m.cursorNode()
 	if n == nil {
 		return
@@ -291,9 +315,9 @@ func (m *model) toggleCursor() {
 	if n.BaseExcluded {
 		pat := n.BasePattern
 		if pat == "" {
-			pat = "base exclude"
+			pat = "global pattern"
 		}
-		m.status = styleErr.Render(fmt.Sprintf("%s locked by base pattern %q (edit the exclude file)", n.Name, pat))
+		m.status = styleErr.Render(fmt.Sprintf("%s locked by %q (press g later / edit file)", n.Name, pat))
 		return
 	}
 	n.Toggle()
@@ -301,6 +325,10 @@ func (m *model) toggleCursor() {
 }
 
 func (m *model) setCursor(s tree.State) {
+	if m.cfg.ReadOnly {
+		m.status = styleErr.Render("read-only — cannot change selection")
+		return
+	}
 	n := m.cursorNode()
 	if n == nil {
 		return
@@ -314,53 +342,21 @@ func (m *model) setCursor(s tree.State) {
 }
 
 func (m model) saveAndMaybeQuit() (tea.Model, tea.Cmd) {
-	patterns := pattern.GenerateDenylist(m.root)
-	m.result.Patterns = patterns
-	m.result.Saved = true
-	m.result.Aborted = false
-
-	out := m.cfg.OutputPath
-	if out == "" {
-		m.status = pattern.WriteSummary(patterns) + " (printed on exit; pass -o to write a file)"
-		m.quitting = true
-		return m, tea.Quit
-	}
-	body := pattern.FormatExcludeFile(patterns)
-	if err := writeAtomic(out, body); err != nil {
-		m.status = styleErr.Render(err.Error())
-		m.result.Saved = false
+	if m.cfg.ReadOnly {
+		m.status = styleErr.Render("read-only — not saving")
 		return m, nil
 	}
-	m.result.WroteTo = out
-	m.status = fmt.Sprintf("wrote %s (%s)", out, pattern.WriteSummary(patterns))
+	generated := pattern.GenerateDenylist(m.root)
+	if err := m.cfg.Doc.MergeSave(m.cfg.RootPath, generated); err != nil {
+		m.status = styleErr.Render(err.Error())
+		return m, nil
+	}
+	m.result.Saved = true
+	m.result.Aborted = false
+	m.result.WroteTo = m.cfg.Doc.Path
+	m.status = fmt.Sprintf("wrote %s (%s)", m.cfg.Doc.Path, pattern.WriteSummary(generated))
 	m.quitting = true
 	return m, tea.Quit
-}
-
-func writeAtomic(path, body string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".resticle-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.WriteString(body); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	// Keep previous
-	if _, err := os.Stat(path); err == nil {
-		_ = os.Rename(path, path+".prev")
-	}
-	return os.Rename(tmpName, path)
 }
 
 func (m model) View() string {
@@ -370,14 +366,18 @@ func (m model) View() string {
 	var b strings.Builder
 
 	title := styleTitle.Render("resticle")
+	if m.cfg.ReadOnly {
+		title += " " + styleRO.Render("[RO]")
+	}
 	path := stylePath.Render(m.cwd.Path)
 	state := stateStyle(m.cwd.State).Render(m.cwd.State.Symbol())
 	b.WriteString(fmt.Sprintf("%s  %s  %s\n", title, state, path))
+	b.WriteString(stylePath.Render(m.cfg.Doc.Path) + "\n")
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
 
 	ents := m.entries()
 	rows := m.rowCount()
-	listHeight := m.height - 5
+	listHeight := m.height - 6
 	if listHeight < 3 {
 		listHeight = 3
 	}
@@ -413,7 +413,10 @@ func (m model) View() string {
 	}
 
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
-	help := "space toggle  i include  x exclude  → open  ← up  S sort  w write  q quit"
+	help := "space toggle  i/x include/exclude  → open  ← up  S sort  w save  q quit"
+	if m.cfg.ReadOnly {
+		help = "READ-ONLY  → open  ← up  S sort  q quit"
+	}
 	b.WriteString(styleHelp.Render(help) + "\n")
 	b.WriteString(styleStatus.Render(m.status))
 	return b.String()

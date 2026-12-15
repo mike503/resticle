@@ -18,7 +18,7 @@ func TestGenerateDenylistMinimal(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "mixed", "no.txt"), "n")
 	mustWrite(t, filepath.Join(dir, "mixed", "yes", "y.txt"), "y")
 
-	root, err := tree.Root(dir, nil)
+	root, err := tree.Root(dir, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestGenerateDenylistMinimal(t *testing.T) {
 func TestGenerateDenylistAllIncluded(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "a"), "a")
-	root, err := tree.Root(dir, nil)
+	root, err := tree.Root(dir, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestGenerateDenylistSkipsBaseExcluded(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, "drop", "y"), "y")
 
 	m := NewMatcher([]string{"nobackup"})
-	root, err := tree.Root(dir, m)
+	root, err := tree.Root(dir, m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

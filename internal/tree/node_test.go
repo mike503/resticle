@@ -13,7 +13,7 @@ func TestTogglePropagatesAndBubbles(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "a", "keep.txt"), []byte("k"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "c"), []byte("y"), 0o644)
 
-	root, err := Root(dir, nil)
+	root, err := Root(dir, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestSkipSymlinks(t *testing.T) {
 	_ = os.WriteFile(target, []byte("x"), 0o644)
 	_ = os.Symlink(target, filepath.Join(dir, "link"))
 
-	root, err := Root(dir, nil)
+	root, err := Root(dir, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestBaseExcludeAppliesEverywhere(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("k"), 0o644)
 
 	ex := stubExcluder{pat: "nobackup"}
-	root, err := Root(dir, ex)
+	root, err := Root(dir, ex, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

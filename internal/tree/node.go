@@ -13,6 +13,12 @@ type Excluder interface {
 	MatchingPattern(path string) string
 }
 
+// PathBook marks absolute paths from the exclude file that sync with checkboxes.
+type PathBook interface {
+	Exact(path string) bool
+	HasUnder(path string) bool
+}
+
 // Node is one filesystem entry in the selection tree.
 // Children are loaded lazily via EnsureChildren.
 type Node struct {
@@ -43,10 +49,11 @@ type Node struct {
 	sizeExact bool
 
 	excluder Excluder
+	paths    PathBook
 }
 
 // Root creates a checked root node for an absolute path.
-func Root(absPath string, ex Excluder) (*Node, error) {
+func Root(absPath string, ex Excluder, paths PathBook) (*Node, error) {
 	absPath = filepath.Clean(absPath)
 	info, err := os.Lstat(absPath)
 	if err != nil {
@@ -58,6 +65,7 @@ func Root(absPath string, ex Excluder) (*Node, error) {
 		IsDir:    info.IsDir(),
 		State:    Checked,
 		excluder: ex,
+		paths:    paths,
 	}
 	if absPath == "/" {
 		n.Name = "/"
@@ -67,6 +75,7 @@ func Root(absPath string, ex Excluder) (*Node, error) {
 		n.sizeExact = true
 	}
 	n.applyBaseExclude()
+	n.applyPathBook()
 	return n, nil
 }
 
@@ -83,6 +92,21 @@ func (n *Node) applyBaseExclude() {
 	n.BaseExcluded = true
 	n.BasePattern = n.excluder.MatchingPattern(n.Path)
 	n.State = Unchecked
+}
+
+func (n *Node) applyPathBook() {
+	if n.BaseExcluded || n.paths == nil {
+		return
+	}
+	if n.paths.Exact(n.Path) {
+		n.State = Unchecked
+		n.Explicit = true
+		return
+	}
+	if n.IsDir && n.paths.HasUnder(n.Path) {
+		n.State = Partial
+		n.Explicit = false
+	}
 }
 
 // EnsureChildren loads direct children if this is a directory and not yet loaded.
@@ -117,12 +141,17 @@ func (n *Node) EnsureChildren() error {
 			State:    inheritState(n.State),
 			Parent:   n,
 			excluder: n.excluder,
+			paths:    n.paths,
 		}
 		if !e.IsDir() {
 			child.Size = info.Size()
 			child.sizeExact = true
 		}
 		child.applyBaseExclude()
+		if !child.BaseExcluded {
+			// Path-book overrides inherit when this path (or a descendant) is listed.
+			child.applyPathBook()
+		}
 		children = append(children, child)
 	}
 	sort.Slice(children, func(i, j int) bool {

@@ -37,9 +37,16 @@ and macOS arm64 must compile. TUI: bubbletea (chosen). restic on PATH or
 
 | Phase | Status |
 |-------|--------|
-| Playable tri-state TUI + denylist file | **in progress / first deliverable** |
-| Phase 1 read-only viewer/auditor | planned |
-| Phase 2 marking, re-include, allowlist, suggestions, apply loop | partial (TUI + denylist only) |
+| Playable tri-state TUI + single exclude file | **current** |
+| File lock + read-only + merge-save | **done** |
+| Orphan path cleanup | roadmap |
+| Global pattern editor (`g` / pane) | roadmap |
+| Phase 1 read-only viewer/auditor (restic oracle) | planned |
+| Allowlist / `--files-from` | unlikely needed for default; see README |
 | Phase 3 Windows polish | planned |
+
+**Storage decision:** one flat exclude file (`-f` / `RESTICLE_FILE`, default
+`~/.config/resticle/excludes.txt`). No SQLite for intent. Globs preserved;
+absolute paths under the explored root sync with checkboxes.
 
 See repo README for verify-list and current CLI.

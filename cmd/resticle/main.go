@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
-	"github.com/mike503/resticle/internal/pattern"
+	"github.com/mike503/resticle/internal/excludefile"
 	"github.com/mike503/resticle/internal/tui"
 )
 
@@ -21,9 +24,7 @@ func main() {
 
 func run(args []string) int {
 	root := "."
-	outPath := ""
-	var excludeFiles []string
-	var excludes []string
+	fileFlag := ""
 	showVersion := false
 	showHelp := false
 
@@ -34,27 +35,13 @@ func run(args []string) int {
 			showHelp = true
 		case a == "-V" || a == "--version":
 			showVersion = true
-		case a == "-o" || a == "--output":
+		case a == "-f" || a == "--file":
 			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "resticle: -o requires a path")
+				fmt.Fprintln(os.Stderr, "resticle: -f requires a path")
 				return 1
 			}
 			i++
-			outPath = args[i]
-		case a == "-e" || a == "--exclude-file":
-			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "resticle: -e requires a path")
-				return 1
-			}
-			i++
-			excludeFiles = append(excludeFiles, args[i])
-		case a == "--exclude":
-			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "resticle: --exclude requires a pattern")
-				return 1
-			}
-			i++
-			excludes = append(excludes, args[i])
+			fileFlag = args[i]
 		case a == "--":
 			if i+1 < len(args) {
 				root = args[i+1]
@@ -77,78 +64,147 @@ func run(args []string) int {
 		return 0
 	}
 
-	abs, err := filepath.Abs(root)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
 
-	basePatterns, err := pattern.LoadExcludeFiles(excludeFiles)
+	filePath := fileFlag
+	if filePath == "" {
+		filePath, err = excludefile.DefaultPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+			return 1
+		}
+	} else {
+		filePath, err = filepath.Abs(filePath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+			return 1
+		}
+	}
+
+	doc, err := excludefile.Open(filePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
-	basePatterns = append(basePatterns, excludes...)
+	if doc.Created {
+		fmt.Fprintf(os.Stderr, "created %s (mode 0600)\n", doc.Path)
+	}
+
+	readOnly := !doc.Writable
+	if readOnly {
+		fmt.Fprintf(os.Stderr, "browsing in read-only mode (%s not writable)\n", doc.Path)
+	}
+
+	lock, readOnly := acquireLock(doc, readOnly)
 
 	res, err := tui.Run(tui.Config{
-		RootPath:     abs,
-		OutputPath:   outPath,
-		BasePatterns: basePatterns,
+		RootPath: absRoot,
+		Doc:      doc,
+		ReadOnly: readOnly,
+		Lock:     lock,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
-
-	if res.Aborted && !res.Saved {
-		return 0
-	}
-
 	if res.Saved {
-		if res.WroteTo != "" {
-			fmt.Fprintf(os.Stderr, "wrote %s (%s)\n", res.WroteTo, pattern.WriteSummary(res.Patterns))
-		} else {
-			fmt.Fprint(os.Stdout, pattern.FormatExcludeFile(res.Patterns))
-		}
+		fmt.Fprintf(os.Stderr, "wrote %s\n", res.WroteTo)
 	}
 	return 0
 }
 
+func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) {
+	if readOnly {
+		return nil, true
+	}
+	lock, info, err := excludefile.TryAcquire(doc.Path)
+	if err == nil {
+		return lock, false
+	}
+	if err != excludefile.ErrLocked {
+		fmt.Fprintf(os.Stderr, "resticle: lock %v — browsing read-only\n", err)
+		return nil, true
+	}
+	if !offerBreakLock(info) {
+		fmt.Fprintln(os.Stderr, "browsing in read-only mode (lock not broken)")
+		return nil, true
+	}
+	lock, err = excludefile.Break(doc.Path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: break lock: %v\n", err)
+		fmt.Fprintln(os.Stderr, "browsing in read-only mode")
+		return nil, true
+	}
+	return lock, false
+}
+
+func offerBreakLock(info *excludefile.LockInfo) bool {
+	fmt.Fprintln(os.Stderr, "Exclude file is locked by another resticle (or a crashed session).")
+	if info != nil {
+		fmt.Fprintf(os.Stderr, "  lock: %s\n", info.Path)
+		if info.PID != 0 {
+			fmt.Fprintf(os.Stderr, "  pid:  %d", info.PID)
+			if info.Stale {
+				fmt.Fprint(os.Stderr, " (not running — stale?)")
+			}
+			fmt.Fprintln(os.Stderr)
+		}
+		if info.Host != "" {
+			fmt.Fprintf(os.Stderr, "  host: %s\n", info.Host)
+		}
+		if info.User != "" {
+			fmt.Fprintf(os.Stderr, "  user: %s\n", info.User)
+		}
+		if !info.Started.IsZero() {
+			fmt.Fprintf(os.Stderr, "  since: %s\n", info.Started.Local().Format(time.RFC1123))
+		}
+	}
+	fmt.Fprint(os.Stderr, "Break lock and edit anyway? [y/N] ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	line = strings.TrimSpace(strings.ToLower(line))
+	return line == "y" || line == "yes"
+}
+
 func printHelp() {
-	fmt.Fprintf(os.Stdout, `resticle — interactive restic exclude-scope explorer
+	def, _ := excludefile.DefaultPath()
+	fmt.Fprintf(os.Stdout, `resticle — interactive UI over a restic exclude file
 
 Usage:
   resticle [flags] [root]
 
-Explore a directory tree with Arq-style tri-state checkboxes and write a
-restic --exclude-file from the selection. Everything starts included
-(fail toward backing up). Uncheck paths to exclude them.
-
-Base/global patterns (--exclude-file / --exclude) are applied everywhere,
-same rules as restic: unanchored names match a full path component at any
-depth, so "nobackup" excludes …/nobackup and its contents. Those nodes show
-as [#] and are not written into the manual output file.
+One exclude file is both the pattern source and the save target. Glob lines
+(nobackup, *.log, …) are applied everywhere as [#]. Absolute paths under the
+explored root sync with checkboxes; other lines are left untouched on save.
 
 Flags:
-  -e, --exclude-file PATH   restic exclude file (repeatable; never written)
-      --exclude PATTERN     one restic exclude pattern (repeatable)
-  -o, --output PATH         write manual exclude patterns to PATH (keeps .prev)
-  -V, --version             print resticle and verified restic versions
-  -h, --help                show this help
+  -f, --file PATH   exclude file (default: $RESTICLE_FILE or
+                    ~/.config/resticle/excludes.txt)
+  -V, --version     print versions
+  -h, --help        show this help
+
+Environment:
+  RESTICLE_FILE     default exclude file path
 
 Keys:
-  ↑/↓ or j/k     move
-  →/enter/l      open directory
-  ←/h/backspace  parent directory
-  space          toggle include/exclude
-  i / x          force include / exclude
-  S              toggle sort (name / size)
-  w              write excludes and quit
-  q              quit without writing
+  ↑/↓ j/k     move
+  →/enter     open directory
+  ←/h         parent
+  space       toggle include/exclude
+  i / x       force include / exclude
+  S           sort name/size
+  w           merge-save and quit
+  q           quit without saving
 
 Examples:
-  resticle -e excludes.txt /home/mike
-  resticle -e excludes.txt --exclude '*.log' -o manual.exclude /
-  resticle --version
-`)
+  resticle /home/mike
+  resticle -f ~/backup/excludes.txt /
+  RESTICLE_FILE=/etc/restic/excludes.txt resticle /
+
+Default file:
+  %s
+`, def)
 }
