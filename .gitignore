@@ -1,10 +1,8 @@
 /bin/
 /dist/
+/scratch/
 *.exclude
 *.exclude.prev
 *.exe
 *.swp
-/foo
 .restic-self-update
-*.swp
-/foo
