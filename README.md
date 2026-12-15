@@ -55,10 +55,10 @@ ancestors so an excluded parent counts. Prints one JSON object on stdout.
 
 ```bash
 ./bin/resticle -c /home/mike/.cache/foo
-# {"path":"...","included":false,"excluded":true,"hit_path":"...","pattern":"...","exclude_file":"...","pattern_count":N,"exclude_file_exists":true}
+# {"path":"...","result":"exclude","hit_path":"...","pattern":"...","exclude_file":"...","pattern_count":N,"exclude_file_exists":true}
 ```
 
-Exit `0` included, `2` excluded, `1` error.
+`result` is `"include"` or `"exclude"`. Exit `0` include, `2` exclude, `1` error.
 
 ## Build
 

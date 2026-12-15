@@ -130,14 +130,13 @@ func resolveExcludeFile(fileFlag string) (string, error) {
 }
 
 type checkJSON struct {
-	Path           string `json:"path"`
-	Included       bool   `json:"included"`
-	Excluded       bool   `json:"excluded"`
-	HitPath        string `json:"hit_path,omitempty"`
-	Pattern        string `json:"pattern,omitempty"`
-	ExcludeFile    string `json:"exclude_file"`
-	PatternCount   int    `json:"pattern_count"`
-	ExcludeFileOK  bool   `json:"exclude_file_exists"`
+	Path          string `json:"path"`
+	Result        string `json:"result"` // "include" or "exclude"
+	HitPath       string `json:"hit_path,omitempty"`
+	Pattern       string `json:"pattern,omitempty"`
+	ExcludeFile   string `json:"exclude_file"`
+	PatternCount  int    `json:"pattern_count"`
+	ExcludeFileOK bool   `json:"exclude_file_exists"`
 }
 
 func runCheck(excludeFile, target string) int {
@@ -149,8 +148,7 @@ func runCheck(excludeFile, target string) int {
 
 	out := checkJSON{
 		Path:        abs,
-		Included:    true,
-		Excluded:    false,
+		Result:      "include",
 		ExcludeFile: excludeFile,
 	}
 
@@ -170,8 +168,7 @@ func runCheck(excludeFile, target string) int {
 
 	r := pattern.Check(pattern.NewMatcher(patterns), abs)
 	if r.Excluded {
-		out.Included = false
-		out.Excluded = true
+		out.Result = "exclude"
 		out.HitPath = r.HitPath
 		out.Pattern = r.Pattern
 		return writeCheckJSON(out, 2)
@@ -256,8 +253,8 @@ explored root sync with checkboxes; other lines are left untouched on save.
 Flags:
   -f, --file PATH    exclude file (default: $RESTICLE_FILE or
                      ~/.config/resticle/excludes.txt)
-  -c, --check PATH   JSON on stdout: whether PATH is included/excluded
-                     (exit 0 = included, 2 = excluded, 1 = error)
+  -c, --check PATH   JSON on stdout with result "include"|"exclude"
+                     (exit 0 = include, 2 = exclude, 1 = error)
   -V, --version      print versions
   -h, --help         show this help
 
