@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/mike503/resticle/internal/config"
 	"github.com/mike503/resticle/internal/excludefile"
+	"github.com/mike503/resticle/internal/output"
 	"github.com/mike503/resticle/internal/pattern"
 	"github.com/mike503/resticle/internal/resticx"
 	"github.com/mike503/resticle/internal/tui"
@@ -32,8 +32,8 @@ func run(args []string) int {
 		return 0
 	}
 
-	// Global flags only before the subcommand; command-local -h stays with the verb.
 	configFlag := ""
+	cliOutput := "" // "json" | "plain" | ""
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -42,8 +42,13 @@ func run(args []string) int {
 			printHelp()
 			return 0
 		case a == "-V" || a == "--version":
-			fmt.Printf("resticle %s (verified against restic %s)\n", Version, VerifiedRestic)
-			return 0
+			return printVersion(resolveMode(cliOutput, configFlag))
+		case a == "--json":
+			cliOutput = "json"
+			i++
+		case a == "--plain":
+			cliOutput = "plain"
+			i++
 		case a == "--config":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --config requires a path")
@@ -65,27 +70,35 @@ haveCmd:
 		return 0
 	}
 
+	mode := resolveMode(cliOutput, configFlag)
 	cmd := args[i]
 	rest := args[i+1:]
 	switch cmd {
 	case "excludes":
-		return cmdExcludes(configFlag, rest)
+		return cmdExcludes(configFlag, mode, rest)
 	case "check":
-		return cmdCheck(configFlag, rest)
+		return cmdCheck(configFlag, mode, rest)
 	case "backup":
-		return cmdBackup(configFlag, rest)
+		return cmdBackup(configFlag, mode, rest)
 	case "help":
 		printHelp()
 		return 0
 	default:
-		// Backward-friendly: treat bare path as excludes root if it looks like a path.
 		if strings.HasPrefix(cmd, "/") || cmd == "." || strings.HasPrefix(cmd, "./") {
-			return cmdExcludes(configFlag, args[i:])
+			return cmdExcludes(configFlag, mode, args[i:])
 		}
 		fmt.Fprintf(os.Stderr, "resticle: unknown command %q\n", cmd)
 		printHelp()
 		return 1
 	}
+}
+
+func resolveMode(cliForce, configFlag string) output.Mode {
+	cfgOut := ""
+	if cfg, err := loadConfigOptional(configFlag); err == nil && cfg != nil {
+		cfgOut = cfg.Output
+	}
+	return output.Resolve(cliForce, cfgOut)
 }
 
 func loadConfigOptional(configFlag string) (*config.Config, error) {
@@ -107,7 +120,19 @@ func loadConfigRequired(configFlag string) (*config.Config, error) {
 	return config.Load(configFlag)
 }
 
-func cmdExcludes(configFlag string, args []string) int {
+func printVersion(mode output.Mode) int {
+	if mode.IsJSON() {
+		_ = output.Encode(map[string]string{
+			"resticle":         Version,
+			"restic_verified":  VerifiedRestic,
+		})
+		return 0
+	}
+	fmt.Printf("resticle %s (verified against restic %s)\n", Version, VerifiedRestic)
+	return 0
+}
+
+func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 	root := "."
 	fileFlag := ""
 	for i := 0; i < len(args); i++ {
@@ -123,6 +148,10 @@ func cmdExcludes(configFlag string, args []string) int {
 			}
 			i++
 			fileFlag = args[i]
+		case a == "--json":
+			mode = output.JSON
+		case a == "--plain":
+			mode = output.Plain
 		case len(a) > 0 && a[0] == '-':
 			fmt.Fprintf(os.Stderr, "resticle excludes: unknown flag %s\n", a)
 			return 1
@@ -133,27 +162,24 @@ func cmdExcludes(configFlag string, args []string) int {
 
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
 
 	filePath, err := resolveExcludeFile(configFlag, fileFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
 
 	doc, err := excludefile.Open(filePath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
-	if doc.Created {
+	if doc.Created && !mode.IsJSON() {
 		fmt.Fprintf(os.Stderr, "created %s (mode 0600)\n", doc.Path)
 	}
 
 	readOnly := !doc.Writable
-	if readOnly {
+	if readOnly && !mode.IsJSON() {
 		fmt.Fprintf(os.Stderr, "browsing in read-only mode (%s not writable)\n", doc.Path)
 	}
 	lock, readOnly := acquireLock(doc, readOnly)
@@ -165,8 +191,23 @@ func cmdExcludes(configFlag string, args []string) int {
 		Lock:     lock,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
+	}
+
+	if mode.IsJSON() {
+		_ = output.Encode(map[string]any{
+			"command":   "excludes",
+			"root":      absRoot,
+			"saved":     res.Saved,
+			"aborted":   res.Aborted,
+			"wrote_to":  res.WroteTo,
+			"read_only": readOnly,
+			"meta": map[string]any{
+				"exclude_file": doc.Path,
+				"created":      doc.Created,
+			},
+		})
+		return 0
 	}
 	if res.Saved {
 		fmt.Fprintf(os.Stderr, "wrote %s\n", res.WroteTo)
@@ -174,7 +215,7 @@ func cmdExcludes(configFlag string, args []string) int {
 	return 0
 }
 
-func cmdCheck(configFlag string, args []string) int {
+func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 	checkPath := ""
 	fileFlag := ""
 	for i := 0; i < len(args); i++ {
@@ -197,6 +238,10 @@ func cmdCheck(configFlag string, args []string) int {
 			}
 			i++
 			checkPath = args[i]
+		case a == "--json":
+			mode = output.JSON
+		case a == "--plain":
+			mode = output.Plain
 		case len(a) > 0 && a[0] == '-':
 			fmt.Fprintf(os.Stderr, "resticle check: unknown flag %s\n", a)
 			return 1
@@ -210,19 +255,17 @@ func cmdCheck(configFlag string, args []string) int {
 		}
 	}
 	if checkPath == "" {
-		fmt.Fprintln(os.Stderr, "resticle check: path required (resticle check -c PATH)")
-		return 1
+		return cmdErr(mode, "check: path required (resticle check -c PATH)")
 	}
 
 	filePath, err := resolveExcludeFile(configFlag, fileFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
-	return runCheck(filePath, checkPath)
+	return runCheck(mode, filePath, checkPath)
 }
 
-func cmdBackup(configFlag string, args []string) int {
+func cmdBackup(configFlag string, mode output.Mode, args []string) int {
 	repo := ""
 	dryRun := false
 	for i := 0; i < len(args); i++ {
@@ -240,6 +283,10 @@ func cmdBackup(configFlag string, args []string) int {
 			repo = args[i]
 		case a == "-n" || a == "--dry-run":
 			dryRun = true
+		case a == "--json":
+			mode = output.JSON
+		case a == "--plain":
+			mode = output.Plain
 		case len(a) > 0 && a[0] == '-':
 			fmt.Fprintf(os.Stderr, "resticle backup: unknown flag %s\n", a)
 			return 1
@@ -251,10 +298,14 @@ func cmdBackup(configFlag string, args []string) int {
 
 	cfg, err := loadConfigRequired(configFlag)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
-	return resticx.Backup(cfg, resticx.BackupOptions{Repo: repo, DryRun: dryRun, Verbose: dryRun})
+	return resticx.Backup(cfg, resticx.BackupOptions{
+		Repo:    repo,
+		DryRun:  dryRun,
+		Verbose: dryRun && !mode.IsJSON(),
+		Mode:    mode,
+	})
 }
 
 func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
@@ -268,7 +319,6 @@ func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
 	if cfg != nil {
 		return cfg.ExcludeFile, nil
 	}
-	// No config yet — fall back to ~/.config/resticle/excludes.txt
 	return excludefile.DefaultPath()
 }
 
@@ -286,11 +336,10 @@ type checkJSON struct {
 	Meta    checkMetaJSON `json:"meta"`
 }
 
-func runCheck(excludeFile, target string) int {
+func runCheck(mode output.Mode, excludeFile, target string) int {
 	abs, err := filepath.Abs(target)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
 
 	out := checkJSON{
@@ -305,10 +354,9 @@ func runCheck(excludeFile, target string) int {
 	doc, err := excludefile.OpenRead(excludeFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return writeCheckJSON(out, 0)
+			return writeCheck(mode, out, 0)
 		}
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+		return cmdErr(mode, err.Error())
 	}
 	patterns := doc.Patterns()
 	out.Meta = checkMetaJSON{
@@ -322,19 +370,40 @@ func runCheck(excludeFile, target string) int {
 		out.Result = "exclude"
 		out.HitPath = r.HitPath
 		out.Pattern = r.Pattern
-		return writeCheckJSON(out, 2)
+		return writeCheck(mode, out, 2)
 	}
-	return writeCheckJSON(out, 0)
+	return writeCheck(mode, out, 0)
 }
 
-func writeCheckJSON(out checkJSON, code int) int {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(out); err != nil {
-		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
-		return 1
+func writeCheck(mode output.Mode, out checkJSON, code int) int {
+	if mode.IsJSON() {
+		if err := output.Encode(out); err != nil {
+			fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+			return 1
+		}
+		return code
 	}
+	fmt.Printf("%s  %s\n", out.Result, out.Path)
+	if out.HitPath != "" && out.HitPath != out.Path {
+		fmt.Printf("  hit_path: %s\n", out.HitPath)
+	}
+	if out.Pattern != "" {
+		fmt.Printf("  pattern: %s\n", out.Pattern)
+	}
+	fmt.Fprintf(os.Stderr, "file: %s (%d patterns)\n", out.Meta.ExcludeFile, out.Meta.PatternCount)
 	return code
+}
+
+func cmdErr(mode output.Mode, msg string) int {
+	if mode.IsJSON() {
+		_ = output.Encode(map[string]any{
+			"result": "error",
+			"error":  msg,
+		})
+	} else {
+		fmt.Fprintf(os.Stderr, "resticle: %s\n", msg)
+	}
+	return 1
 }
 
 func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) {
@@ -394,19 +463,29 @@ func printHelp() {
 	fmt.Fprintf(os.Stdout, `resticle — thin restic front-end (excludes TUI + backup wrapper)
 
 Usage:
-  resticle [--config PATH] <command> [args]
+  resticle [global flags] <command> [args]
 
 Commands:
   excludes [root]     interactive exclude-file editor (ncdu-style)
-  check -c PATH       JSON: would PATH be include/exclude
+  check -c PATH       would PATH be include/exclude
   backup              run restic backup for each repository
   help                show this help
 
 Global:
   --config PATH       config.yml (default: $RESTICLE_CONFIG or
                       ~/.config/resticle/config.yml)
+  --json              JSON output (overrides config/env)
+  --plain             plain output (overrides config/env)
   -V, --version
   -h, --help
+
+Environment:
+  RESTICLE_CONFIG          config.yml path
+  RESTICLE_EXCLUDES_FILE   default excludes path (no config)
+  RESTICLE_OUTPUT          json | plain
+
+Config:
+  output: plain | json     (default plain)
 
 Default config path:
   %s
@@ -423,11 +502,12 @@ Usage:
 
 Flags:
   -f, --file PATH   exclude file (overrides config exclude_file)
+  --json / --plain  output mode for the post-TUI result
 `
 }
 
 func checkHelp() string {
-	return `resticle check — one-off path include/exclude query (JSON)
+	return `resticle check — one-off path include/exclude query
 
 Usage:
   resticle check -c PATH
@@ -436,6 +516,7 @@ Usage:
 Flags:
   -c, --check PATH  path to evaluate
   -f, --file PATH   exclude file (overrides config)
+  --json / --plain  output mode (default from config/env; check often used with --json)
 
 Exit: 0 include, 2 exclude, 1 error
 `
@@ -452,7 +533,8 @@ all sources. Repo location/password are passed via environment variables
 (not argv).
 
 Flags:
-  --repo NAME     only this repository
-  -n, --dry-run   pass --dry-run to restic; print loop plan
+  --repo NAME       only this repository
+  -n, --dry-run     pass --dry-run to restic; print loop plan
+  --json / --plain  NDJSON events (repo_start/repo_done/summary) or plain logs
 `
 }

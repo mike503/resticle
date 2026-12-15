@@ -20,6 +20,7 @@ See [`config.example.yml`](config.example.yml). Keep it `0600` if it holds passw
 exclude_file: excludes.txt
 
 # hostname: optional override (default: machine hostname)
+output: plain   # or json — also RESTICLE_OUTPUT / --json / --plain
 
 restic:
   # path: /usr/local/bin/restic   # optional PATH override
@@ -46,16 +47,24 @@ backup:
 ## Commands
 
 ```bash
-resticle [--config PATH] <command> …
+resticle [--config PATH] [--json|--plain] <command> …
 ```
 
 | Command | What |
 |---------|------|
 | `excludes [root]` | ncdu-style TUI over the exclude file |
-| `check -c PATH` | JSON include/exclude for one path |
+| `check -c PATH` | include/exclude for one path |
 | `backup` | loop each repo → one `restic backup` with all sources |
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
+
+**Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--json` / `--plain` (CLI wins).
+
+| Env | Purpose |
+|-----|---------|
+| `RESTICLE_CONFIG` | config.yml path |
+| `RESTICLE_EXCLUDES_FILE` | excludes path when no config |
+| `RESTICLE_OUTPUT` | `json` or `plain` |
 
 Repo location/password are passed to restic via **environment variables**
 (`RESTIC_REPOSITORY`, `RESTIC_PASSWORD` / `RESTIC_PASSWORD_FILE`), never argv.
@@ -73,8 +82,10 @@ sync with the tree. Lock: `.<file>.tmp` (nano-style).
 ### Check
 
 ```bash
-resticle check -c /home/mike/.cache/foo
+resticle --json check -c /home/mike/.cache/foo
 # {"path":"...","result":"exclude","hit_path":"...","pattern":"...","meta":{…}}
+resticle --plain check -c /home/mike/.cache/foo
+# exclude  /home/mike/.cache/foo
 ```
 
 Exit `0` include, `2` exclude, `1` error.

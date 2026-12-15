@@ -6,15 +6,15 @@ import (
 )
 
 const (
-	envFile     = "RESTICLE_FILE"
-	appDirName  = "resticle"
-	defaultName = "excludes.txt"
+	envExcludesFile = "RESTICLE_EXCLUDES_FILE"
+	appDirName      = "resticle"
+	defaultName     = "excludes.txt"
 )
 
-// DefaultPath returns $RESTICLE_FILE, or ~/.config/resticle/excludes.txt
+// DefaultPath returns $RESTICLE_EXCLUDES_FILE, or ~/.config/resticle/excludes.txt
 // (UserConfigDir/resticle/excludes.txt).
 func DefaultPath() (string, error) {
-	if v := os.Getenv(envFile); v != "" {
+	if v := os.Getenv(envExcludesFile); v != "" {
 		return filepath.Abs(v)
 	}
 	cfg, err := os.UserConfigDir()

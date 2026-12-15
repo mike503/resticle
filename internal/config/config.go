@@ -19,12 +19,13 @@ const (
 
 // Config is the on-disk resticle config.yml.
 type Config struct {
-	ExcludeFile  string                    `yaml:"exclude_file"`
-	Hostname     string                    `yaml:"hostname"`
-	Restic       Restic                    `yaml:"restic"`
-	Repositories map[string]Repository     `yaml:"repositories"`
-	Sources      []string                  `yaml:"sources"`
-	Backup       Backup                    `yaml:"backup"`
+	ExcludeFile  string                `yaml:"exclude_file"`
+	Hostname     string                `yaml:"hostname"`
+	Output       string                `yaml:"output"` // "plain" (default) or "json"
+	Restic       Restic                `yaml:"restic"`
+	Repositories map[string]Repository `yaml:"repositories"`
+	Sources      []string              `yaml:"sources"`
+	Backup       Backup                `yaml:"backup"`
 
 	// Resolved after load (not from yaml).
 	Path string `yaml:"-"` // absolute path to config.yml

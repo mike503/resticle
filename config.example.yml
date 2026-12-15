@@ -6,6 +6,9 @@ exclude_file: excludes.txt
 # Optional. If omitted, uses the machine hostname.
 # hostname: homelab
 
+# plain (default) | json — overridden by RESTICLE_OUTPUT or --json/--plain
+output: plain
+
 restic:
   # Optional. Default: "restic" on $PATH.
   # path: /usr/local/bin/restic
