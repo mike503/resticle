@@ -1,0 +1,5 @@
+/bin/
+/dist/
+*.exclude
+*.exclude.prev
+*.exe
