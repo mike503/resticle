@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mike503/resticle/internal/config"
 	"github.com/mike503/resticle/internal/excludefile"
 	"github.com/mike503/resticle/internal/pattern"
+	"github.com/mike503/resticle/internal/resticx"
 	"github.com/mike503/resticle/internal/tui"
 )
 
@@ -25,19 +27,95 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) == 0 {
+		printHelp()
+		return 0
+	}
+
+	// Global flags only before the subcommand; command-local -h stays with the verb.
+	configFlag := ""
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			printHelp()
+			return 0
+		case a == "-V" || a == "--version":
+			fmt.Printf("resticle %s (verified against restic %s)\n", Version, VerifiedRestic)
+			return 0
+		case a == "--config":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --config requires a path")
+				return 1
+			}
+			i++
+			configFlag = args[i]
+			i++
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(os.Stderr, "resticle: unknown global flag %s\n", a)
+			return 1
+		default:
+			goto haveCmd
+		}
+	}
+haveCmd:
+	if i >= len(args) {
+		printHelp()
+		return 0
+	}
+
+	cmd := args[i]
+	rest := args[i+1:]
+	switch cmd {
+	case "excludes":
+		return cmdExcludes(configFlag, rest)
+	case "check":
+		return cmdCheck(configFlag, rest)
+	case "backup":
+		return cmdBackup(configFlag, rest)
+	case "help":
+		printHelp()
+		return 0
+	default:
+		// Backward-friendly: treat bare path as excludes root if it looks like a path.
+		if strings.HasPrefix(cmd, "/") || cmd == "." || strings.HasPrefix(cmd, "./") {
+			return cmdExcludes(configFlag, args[i:])
+		}
+		fmt.Fprintf(os.Stderr, "resticle: unknown command %q\n", cmd)
+		printHelp()
+		return 1
+	}
+}
+
+func loadConfigOptional(configFlag string) (*config.Config, error) {
+	path := configFlag
+	if path == "" {
+		var err error
+		path, err = config.DefaultPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil, nil
+	}
+	return config.Load(path)
+}
+
+func loadConfigRequired(configFlag string) (*config.Config, error) {
+	return config.Load(configFlag)
+}
+
+func cmdExcludes(configFlag string, args []string) int {
 	root := "."
 	fileFlag := ""
-	checkPath := ""
-	showVersion := false
-	showHelp := false
-
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-h" || a == "--help":
-			showHelp = true
-		case a == "-V" || a == "--version":
-			showVersion = true
+			fmt.Print(excludesHelp())
+			return 0
 		case a == "-f" || a == "--file":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: -f requires a path")
@@ -45,46 +123,21 @@ func run(args []string) int {
 			}
 			i++
 			fileFlag = args[i]
-		case a == "-c" || a == "--check":
-			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "resticle: -c requires a path")
-				return 1
-			}
-			i++
-			checkPath = args[i]
-		case a == "--":
-			if i+1 < len(args) {
-				root = args[i+1]
-			}
-			i = len(args)
 		case len(a) > 0 && a[0] == '-':
-			fmt.Fprintf(os.Stderr, "resticle: unknown flag %s\n", a)
+			fmt.Fprintf(os.Stderr, "resticle excludes: unknown flag %s\n", a)
 			return 1
 		default:
 			root = a
 		}
 	}
 
-	if showHelp {
-		printHelp()
-		return 0
-	}
-	if showVersion {
-		fmt.Printf("resticle %s (verified against restic %s)\n", Version, VerifiedRestic)
-		return 0
-	}
-
-	filePath, err := resolveExcludeFile(fileFlag)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
 	}
 
-	if checkPath != "" {
-		return runCheck(filePath, checkPath)
-	}
-
-	absRoot, err := filepath.Abs(root)
+	filePath, err := resolveExcludeFile(configFlag, fileFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
 		return 1
@@ -103,7 +156,6 @@ func run(args []string) int {
 	if readOnly {
 		fmt.Fprintf(os.Stderr, "browsing in read-only mode (%s not writable)\n", doc.Path)
 	}
-
 	lock, readOnly := acquireLock(doc, readOnly)
 
 	res, err := tui.Run(tui.Config{
@@ -122,10 +174,101 @@ func run(args []string) int {
 	return 0
 }
 
-func resolveExcludeFile(fileFlag string) (string, error) {
+func cmdCheck(configFlag string, args []string) int {
+	checkPath := ""
+	fileFlag := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(checkHelp())
+			return 0
+		case a == "-f" || a == "--file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: -f requires a path")
+				return 1
+			}
+			i++
+			fileFlag = args[i]
+		case a == "-c" || a == "--check":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: -c requires a path")
+				return 1
+			}
+			i++
+			checkPath = args[i]
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle check: unknown flag %s\n", a)
+			return 1
+		default:
+			if checkPath == "" {
+				checkPath = a
+			} else {
+				fmt.Fprintf(os.Stderr, "resticle check: unexpected argument %s\n", a)
+				return 1
+			}
+		}
+	}
+	if checkPath == "" {
+		fmt.Fprintln(os.Stderr, "resticle check: path required (resticle check -c PATH)")
+		return 1
+	}
+
+	filePath, err := resolveExcludeFile(configFlag, fileFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
+	}
+	return runCheck(filePath, checkPath)
+}
+
+func cmdBackup(configFlag string, args []string) int {
+	repo := ""
+	dryRun := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(backupHelp())
+			return 0
+		case a == "--repo":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --repo requires a name")
+				return 1
+			}
+			i++
+			repo = args[i]
+		case a == "-n" || a == "--dry-run":
+			dryRun = true
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle backup: unknown flag %s\n", a)
+			return 1
+		default:
+			fmt.Fprintf(os.Stderr, "resticle backup: unexpected argument %s\n", a)
+			return 1
+		}
+	}
+
+	cfg, err := loadConfigRequired(configFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resticle: %v\n", err)
+		return 1
+	}
+	return resticx.Backup(cfg, resticx.BackupOptions{Repo: repo, DryRun: dryRun, Verbose: dryRun})
+}
+
+func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
 	if fileFlag != "" {
 		return filepath.Abs(fileFlag)
 	}
+	cfg, err := loadConfigOptional(configFlag)
+	if err != nil {
+		return "", err
+	}
+	if cfg != nil {
+		return cfg.ExcludeFile, nil
+	}
+	// No config yet — fall back to ~/.config/resticle/excludes.txt
 	return excludefile.DefaultPath()
 }
 
@@ -137,7 +280,7 @@ type checkMetaJSON struct {
 
 type checkJSON struct {
 	Path    string        `json:"path"`
-	Result  string        `json:"result"` // "include" or "exclude"
+	Result  string        `json:"result"`
 	HitPath string        `json:"hit_path,omitempty"`
 	Pattern string        `json:"pattern,omitempty"`
 	Meta    checkMetaJSON `json:"meta"`
@@ -247,45 +390,69 @@ func offerBreakLock(info *excludefile.LockInfo) bool {
 }
 
 func printHelp() {
-	def, _ := excludefile.DefaultPath()
-	fmt.Fprintf(os.Stdout, `resticle — interactive UI over a restic exclude file
+	cfg, _ := config.DefaultPath()
+	fmt.Fprintf(os.Stdout, `resticle — thin restic front-end (excludes TUI + backup wrapper)
 
 Usage:
-  resticle [flags] [root]
-  resticle -c PATH
+  resticle [--config PATH] <command> [args]
 
-One exclude file is both the pattern source and the save target. Glob lines
-(nobackup, *.log, …) are applied everywhere as [#]. Absolute paths under the
-explored root sync with checkboxes; other lines are left untouched on save.
+Commands:
+  excludes [root]     interactive exclude-file editor (ncdu-style)
+  check -c PATH       JSON: would PATH be include/exclude
+  backup              run restic backup for each repository
+  help                show this help
+
+Global:
+  --config PATH       config.yml (default: $RESTICLE_CONFIG or
+                      ~/.config/resticle/config.yml)
+  -V, --version
+  -h, --help
+
+Default config path:
+  %s
+
+See: resticle excludes -h | resticle check -h | resticle backup -h
+`, cfg)
+}
+
+func excludesHelp() string {
+	return `resticle excludes — TUI over the exclude file
+
+Usage:
+  resticle excludes [flags] [root]
 
 Flags:
-  -f, --file PATH    exclude file (default: $RESTICLE_FILE or
-                     ~/.config/resticle/excludes.txt)
-  -c, --check PATH   JSON on stdout with result "include"|"exclude"
-                     (exit 0 = include, 2 = exclude, 1 = error)
-  -V, --version      print versions
-  -h, --help         show this help
+  -f, --file PATH   exclude file (overrides config exclude_file)
+`
+}
 
-Environment:
-  RESTICLE_FILE      default exclude file path
+func checkHelp() string {
+	return `resticle check — one-off path include/exclude query (JSON)
 
-Keys:
-  ↑/↓ j/k     move
-  →/enter     open directory
-  ←/h         parent
-  space       toggle include/exclude
-  i / x       force include / exclude
-  S           sort name/size
-  w           merge-save and quit
-  q           quit without saving
+Usage:
+  resticle check -c PATH
+  resticle check PATH
 
-Examples:
-  resticle /home/mike
-  resticle -c /home/mike/.config/kopia-warm/config
-  resticle -f ~/backup/excludes.txt -c ~/.cache/foo
-  RESTICLE_FILE=/etc/restic/excludes.txt resticle /
+Flags:
+  -c, --check PATH  path to evaluate
+  -f, --file PATH   exclude file (overrides config)
 
-Default file:
-  %s
-`, def)
+Exit: 0 include, 2 exclude, 1 error
+`
+}
+
+func backupHelp() string {
+	return `resticle backup — restic backup for configured repositories
+
+Usage:
+  resticle backup [flags]
+
+Loops each repository (or --repo NAME) and runs one restic backup with
+all sources. Repo location/password are passed via environment variables
+(not argv).
+
+Flags:
+  --repo NAME     only this repository
+  -n, --dry-run   pass --dry-run to restic; print loop plan
+`
 }

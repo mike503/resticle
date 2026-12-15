@@ -1,0 +1,165 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	envConfig     = "RESTICLE_CONFIG"
+	appDirName    = "resticle"
+	defaultName   = "config.yml"
+	defaultExcl   = "excludes.txt"
+)
+
+// Config is the on-disk resticle config.yml.
+type Config struct {
+	ExcludeFile  string                    `yaml:"exclude_file"`
+	Hostname     string                    `yaml:"hostname"`
+	Restic       Restic                    `yaml:"restic"`
+	Repositories map[string]Repository     `yaml:"repositories"`
+	Sources      []string                  `yaml:"sources"`
+	Backup       Backup                    `yaml:"backup"`
+
+	// Resolved after load (not from yaml).
+	Path string `yaml:"-"` // absolute path to config.yml
+	Dir  string `yaml:"-"` // directory containing config.yml
+}
+
+type Restic struct {
+	Path       string `yaml:"path"`
+	AutoUpdate *bool  `yaml:"auto_update"` // nil => true
+}
+
+type Repository struct {
+	Location     string `yaml:"location"`
+	Password     string `yaml:"password"`
+	PasswordFile string `yaml:"password_file"`
+}
+
+type Backup struct {
+	ExtraArgs []string `yaml:"extra_args"`
+}
+
+// DefaultPath returns $RESTICLE_CONFIG or ~/.config/resticle/config.yml.
+func DefaultPath() (string, error) {
+	if v := os.Getenv(envConfig); v != "" {
+		return filepath.Abs(v)
+	}
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cfg, appDirName, defaultName), nil
+}
+
+// Load reads and validates config from path (or DefaultPath if empty).
+func Load(path string) (*Config, error) {
+	var err error
+	if path == "" {
+		path, err = DefaultPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	c := &Config{}
+	if err := yaml.Unmarshal(data, c); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	c.Path = path
+	c.Dir = filepath.Dir(path)
+
+	if err := c.resolve(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *Config) resolve() error {
+	if c.ExcludeFile == "" {
+		c.ExcludeFile = defaultExcl
+	}
+	if !filepath.IsAbs(c.ExcludeFile) {
+		c.ExcludeFile = filepath.Join(c.Dir, c.ExcludeFile)
+	}
+	c.ExcludeFile = filepath.Clean(c.ExcludeFile)
+
+	if c.Hostname == "" {
+		h, err := os.Hostname()
+		if err != nil {
+			return fmt.Errorf("hostname: %w", err)
+		}
+		c.Hostname = h
+	}
+
+	for name, r := range c.Repositories {
+		if strings.TrimSpace(r.Location) == "" {
+			return fmt.Errorf("repositories.%s: location is required", name)
+		}
+		if r.Password == "" && r.PasswordFile == "" {
+			return fmt.Errorf("repositories.%s: password or password_file is required", name)
+		}
+		if r.PasswordFile != "" && !filepath.IsAbs(r.PasswordFile) {
+			r.PasswordFile = filepath.Join(c.Dir, r.PasswordFile)
+			c.Repositories[name] = r
+		}
+	}
+
+	for i, s := range c.Sources {
+		if !filepath.IsAbs(s) {
+			return fmt.Errorf("sources[%d]: must be absolute path (%q)", i, s)
+		}
+		c.Sources[i] = filepath.Clean(s)
+	}
+	return nil
+}
+
+// AutoUpdateEnabled defaults to true when unset.
+func (r Restic) AutoUpdateEnabled() bool {
+	if r.AutoUpdate == nil {
+		return true
+	}
+	return *r.AutoUpdate
+}
+
+// ResticBinary returns the configured restic path or "restic".
+func (c *Config) ResticBinary() string {
+	if c.Restic.Path != "" {
+		return c.Restic.Path
+	}
+	return "restic"
+}
+
+// RepoNames returns sorted repository keys for stable loops.
+func (c *Config) RepoNames() []string {
+	names := make([]string, 0, len(c.Repositories))
+	for n := range c.Repositories {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Repo returns a named repository or an error.
+func (c *Config) Repo(name string) (Repository, error) {
+	r, ok := c.Repositories[name]
+	if !ok {
+		return Repository{}, fmt.Errorf("unknown repository %q (have: %s)", name, strings.Join(c.RepoNames(), ", "))
+	}
+	return r, nil
+}

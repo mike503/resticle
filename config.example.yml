@@ -1,0 +1,31 @@
+# Example resticle config — copy to ~/.config/resticle/config.yml (mode 0600)
+# and edit. Keep this file out of git if it contains passwords.
+
+exclude_file: excludes.txt
+
+# Optional. If omitted, uses the machine hostname.
+# hostname: homelab
+
+restic:
+  # Optional. Default: "restic" on $PATH.
+  # path: /usr/local/bin/restic
+  auto_update: true
+
+repositories:
+  primary:
+    location: rest:https://backup.example/mike-home
+    password: "change-me"
+    # password_file: primary.pass
+
+  # local:
+  #   location: /mnt/backup/restic-local
+  #   password_file: local.pass
+
+sources:
+  - /etc
+  - /home/mike
+
+backup:
+  extra_args:
+    - --one-file-system
+    - --exclude-caches
