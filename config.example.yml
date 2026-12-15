@@ -16,7 +16,7 @@ restic:
 
 repositories:
   primary:
-    location: rest:https://backup.example/mike-home
+    location: rest:https://backup.example/repo
     password: "change-me"
     # password_file: primary.pass
 
@@ -26,7 +26,7 @@ repositories:
 
 sources:
   - /etc
-  - /home/mike
+  - /home/user
 
 backup:
   extra_args:

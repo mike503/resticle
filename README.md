@@ -28,7 +28,7 @@ restic:
 
 repositories:
   primary:
-    location: rest:https://backup.example/mike-home
+    location: rest:https://backup.example/repo
     password: "…"                 # or password_file: …
   local:
     location: /mnt/backup/restic-local
@@ -36,7 +36,7 @@ repositories:
 
 sources:
   - /etc
-  - /home/mike
+  - /home/user
 
 backup:
   extra_args:
@@ -63,11 +63,11 @@ In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
 (`{"event":"restic","repo":"…","stream":"stderr","message":"…"}`); restic is
 also invoked with `--json` so its status objects appear as `data`.
 
-| Env | Purpose |
-|-----|---------|
-| `RESTICLE_CONFIG` | config.yml path |
-| `RESTICLE_EXCLUDES_FILE` | excludes path when no config |
-| `RESTICLE_OUTPUT` | `json` or `plain` |
+| Env | Purpose | Default |
+|-----|---------|---------|
+| `RESTICLE_CONFIG` | config.yml path | `~/.config/resticle/config.yml` |
+| `RESTICLE_EXCLUDES_FILE` | excludes path when no config | `~/.config/resticle/excludes.txt` |
+| `RESTICLE_OUTPUT` | `json` or `plain` | `plain` |
 
 Repo location/password are passed to restic via **environment variables**
 (`RESTIC_REPOSITORY`, `RESTIC_PASSWORD` / `RESTIC_PASSWORD_FILE`), never argv.
@@ -75,7 +75,7 @@ Repo location/password are passed to restic via **environment variables**
 ### Excludes TUI
 
 ```bash
-resticle excludes /home/mike
+resticle excludes /home/user
 resticle excludes -f ./excludes.txt /
 ```
 
@@ -85,10 +85,10 @@ sync with the tree. Lock: `.<file>.tmp` (nano-style).
 ### Check
 
 ```bash
-resticle --output json check -c /home/mike/.cache/foo
+resticle --output json check -c /home/user/.cache/foo
 # {"path":"...","result":"exclude",...}   # result values stay include|exclude
-resticle --output plain check -c /home/mike/.cache/foo
-# exclude  /home/mike/.cache/foo
+resticle --output plain check -c /home/user/.cache/foo
+# exclude  /home/user/.cache/foo
 ```
 
 Exit `0` included, `2` excluded, `1` error.
