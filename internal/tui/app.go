@@ -67,30 +67,34 @@ var (
 )
 
 type keyMap struct {
-	Up      key.Binding
-	Down    key.Binding
-	Enter   key.Binding
-	Back    key.Binding
-	Toggle  key.Binding
-	Save    key.Binding
-	Sort    key.Binding
-	Quit    key.Binding
-	Include key.Binding
-	Exclude key.Binding
+	Up       key.Binding
+	Down     key.Binding
+	PageUp   key.Binding
+	PageDown key.Binding
+	Enter    key.Binding
+	Back     key.Binding
+	Toggle   key.Binding
+	Save     key.Binding
+	Sort     key.Binding
+	Quit     key.Binding
+	Include  key.Binding
+	Exclude  key.Binding
 }
 
 func defaultKeys() keyMap {
 	return keyMap{
-		Up:      key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
-		Down:    key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
-		Enter:   key.NewBinding(key.WithKeys("enter", "right", "l"), key.WithHelp("→/enter", "open")),
-		Back:    key.NewBinding(key.WithKeys("left", "h", "backspace"), key.WithHelp("←/h", "up dir")),
-		Toggle:  key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "toggle")),
-		Save:    key.NewBinding(key.WithKeys("w", "s"), key.WithHelp("w", "write")),
-		Sort:    key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/size")),
-		Quit:    key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
-		Include: key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
-		Exclude: key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "exclude")),
+		Up:       key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
+		Down:     key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
+		PageUp:   key.NewBinding(key.WithKeys("pgup", "ctrl+u"), key.WithHelp("pgup", "page up")),
+		PageDown: key.NewBinding(key.WithKeys("pgdown", "ctrl+d"), key.WithHelp("pgdn", "page down")),
+		Enter:    key.NewBinding(key.WithKeys("enter", "right", "l"), key.WithHelp("→/enter", "open")),
+		Back:     key.NewBinding(key.WithKeys("left", "h", "backspace"), key.WithHelp("←/h", "up dir")),
+		Toggle:   key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "toggle")),
+		Save:     key.NewBinding(key.WithKeys("w", "s"), key.WithHelp("w", "write")),
+		Sort:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/size")),
+		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+		Include:  key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
+		Exclude:  key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "exclude")),
 	}
 }
 
@@ -180,6 +184,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor < m.rowCount()-1 {
 				m.cursor++
 			}
+		case key.Matches(msg, keys.PageUp):
+			m.pageBy(-m.listHeight())
+		case key.Matches(msg, keys.PageDown):
+			m.pageBy(m.listHeight())
 		case key.Matches(msg, keys.Enter):
 			if m.onParentRow() {
 				m.leaveDir()
@@ -233,6 +241,28 @@ func (m model) onParentRow() bool {
 
 func (m model) rowCount() int {
 	return m.parentOffset() + len(m.entries())
+}
+
+func (m model) listHeight() int {
+	h := m.height - 6
+	if h < 3 {
+		h = 3
+	}
+	return h
+}
+
+func (m *model) pageBy(delta int) {
+	m.cursor += delta
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+	max := m.rowCount() - 1
+	if max < 0 {
+		max = 0
+	}
+	if m.cursor > max {
+		m.cursor = max
+	}
 }
 
 func (m *model) entries() []*tree.Node {
@@ -377,10 +407,7 @@ func (m model) View() string {
 
 	ents := m.entries()
 	rows := m.rowCount()
-	listHeight := m.height - 6
-	if listHeight < 3 {
-		listHeight = 3
-	}
+	listHeight := m.listHeight()
 	start := 0
 	if m.cursor >= listHeight {
 		start = m.cursor - listHeight + 1
@@ -413,9 +440,9 @@ func (m model) View() string {
 	}
 
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
-	help := "space toggle  i/x include/exclude  → open  ← up  S sort  w save  q quit"
+	help := "space toggle  i/x include/exclude  → open  ← up  pgup/pgdn  S sort  w save  q quit"
 	if m.cfg.ReadOnly {
-		help = "READ-ONLY  → open  ← up  S sort  q quit"
+		help = "READ-ONLY  → open  ← up  pgup/pgdn  S sort  q quit"
 	}
 	b.WriteString(styleHelp.Render(help) + "\n")
 	b.WriteString(styleStatus.Render(m.status))
