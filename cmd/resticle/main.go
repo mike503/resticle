@@ -47,6 +47,12 @@ func run(args []string) int {
 		case a == "-V" || a == "--version":
 			wantVersion = true
 			i++
+		case a == "--json":
+			cliOutput = "json"
+			i++
+		case a == "--plain":
+			cliOutput = "plain"
+			i++
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -174,6 +180,10 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 			}
 			i++
 			fileFlag = args[i]
+		case a == "--json":
+			mode = output.JSON
+		case a == "--plain":
+			mode = output.Plain
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -269,6 +279,10 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 			}
 			i++
 			checkPath = args[i]
+		case a == "--json":
+			mode = output.JSON
+		case a == "--plain":
+			mode = output.Plain
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -353,6 +367,10 @@ func parseRepoDryRunArgs(cmd string, helpFn func() string, mode output.Mode, arg
 			repo = args[i]
 		case a == "-n" || a == "--dry-run":
 			dryRun = true
+		case a == "--json":
+			outMode = output.JSON
+		case a == "--plain":
+			outMode = output.Plain
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -541,6 +559,8 @@ Global:
   --config PATH       config.yml (default: $RESTICLE_CONFIG or
                       ~/.config/resticle/config.yml)
   --output MODE       plain (default) | json
+  --json              shorthand for --output json
+  --plain             shorthand for --output plain
   -V, --version
   -h, --help
 
@@ -565,6 +585,7 @@ Usage:
 Flags:
   -f, --file PATH     exclude file (overrides config exclude_file)
   --output plain|json post-TUI result format
+  --json / --plain    shorthand for --output
 `
 }
 
@@ -579,6 +600,7 @@ Flags:
   -c, --check PATH    path to evaluate
   -f, --file PATH     exclude file (overrides config)
   --output plain|json output format (JSON result stays include|exclude)
+  --json / --plain    shorthand for --output
 
 Exit: 0 included, 2 excluded, 1 error
 `
@@ -597,6 +619,7 @@ Flags:
   --repo NAME         only this repository
   -n, --dry-run       show what would run; do not init
   --output plain|json NDJSON events or plain logs
+  --json / --plain    shorthand for --output
 `
 }
 
@@ -614,5 +637,6 @@ Flags:
   --repo NAME         only this repository
   -n, --dry-run       pass --dry-run to restic; print loop plan
   --output plain|json NDJSON events or plain logs
+  --json / --plain    shorthand for --output
 `
 }

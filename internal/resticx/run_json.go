@@ -34,11 +34,11 @@ func RunJSON(binary string, env []string, repo string, args ...string) (int, err
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		pumpJSONLines(stdout, repo, "stdout")
+		pumpJSONLines(stdout, repo, "info") // restic stdout → info
 	}()
 	go func() {
 		defer wg.Done()
-		pumpJSONLines(stderr, repo, "stderr")
+		pumpJSONLines(stderr, repo, "warn") // restic stderr → warn
 	}()
 	wg.Wait()
 
@@ -55,12 +55,12 @@ func RunJSON(binary string, env []string, repo string, args ...string) (int, err
 type resticLineEvent struct {
 	Event   string          `json:"event"` // "restic"
 	Repo    string          `json:"repo,omitempty"`
-	Stream  string          `json:"stream"` // stdout | stderr
+	Level   string          `json:"level"` // info | warn
 	Message string          `json:"message,omitempty"`
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-func pumpJSONLines(r io.Reader, repo, stream string) {
+func pumpJSONLines(r io.Reader, repo, level string) {
 	sc := bufio.NewScanner(r)
 	// restic JSON status lines can be large
 	buf := make([]byte, 0, 64*1024)
@@ -71,9 +71,9 @@ func pumpJSONLines(r io.Reader, repo, stream string) {
 			continue
 		}
 		ev := resticLineEvent{
-			Event:  "restic",
-			Repo:   repo,
-			Stream: stream,
+			Event: "restic",
+			Repo:  repo,
+			Level: level,
 		}
 		if len(line) > 0 && line[0] == '{' && json.Valid([]byte(line)) {
 			ev.Data = json.RawMessage(line)
