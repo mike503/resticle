@@ -22,13 +22,15 @@ type PathBook interface {
 // Node is one filesystem entry in the selection tree.
 // Children are loaded lazily via EnsureChildren.
 type Node struct {
-	Name     string
-	Path     string
-	IsDir    bool
-	Size     int64 // for files: size; for dirs: sum of loaded children (approx until fully walked)
-	State    State
-	Parent   *Node
-	Children []*Node
+	Name       string
+	Path       string
+	IsDir      bool
+	IsSymlink  bool   // shown as a leaf; never followed (matches restic)
+	LinkTarget string // symlink text when IsSymlink
+	Size       int64  // for files: size; for dirs: sum of loaded children (approx until fully walked)
+	State      State
+	Parent     *Node
+	Children   []*Node
 
 	// BaseExcluded is true when a base exclude pattern matched this path
 	// (or an ancestor). These nodes start unchecked and cannot be re-included
@@ -129,11 +131,6 @@ func (n *Node) EnsureChildren() error {
 		if err != nil {
 			continue
 		}
-		// Skip symlinks entirely for size/walk safety (restic may still follow
-		// depending on flags; explorer stays out of loops).
-		if info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
 		child := &Node{
 			Name:     e.Name(),
 			Path:     filepath.Join(n.Path, e.Name()),
@@ -143,7 +140,16 @@ func (n *Node) EnsureChildren() error {
 			excluder: n.excluder,
 			paths:    n.paths,
 		}
-		if !e.IsDir() {
+		// Symlinks are leaves (restic archives the link, does not follow).
+		if info.Mode()&os.ModeSymlink != 0 {
+			child.IsSymlink = true
+			child.IsDir = false
+			child.Size = info.Size() // length of link path text
+			child.sizeExact = true
+			if tgt, err := os.Readlink(child.Path); err == nil {
+				child.LinkTarget = tgt
+			}
+		} else if !e.IsDir() {
 			child.Size = info.Size()
 			child.sizeExact = true
 		}

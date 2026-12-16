@@ -62,6 +62,7 @@ var (
 	styleStatus  = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
 	styleErr     = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	styleDir     = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
+	styleLink    = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
 	styleBase    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 	styleRO      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
 )
@@ -458,7 +459,15 @@ func formatEntry(n *tree.Node) string {
 	}
 	size := formatSize(n.Size)
 	name := n.Name
-	if n.IsDir {
+	switch {
+	case n.IsSymlink:
+		tgt := n.LinkTarget
+		if tgt == "" {
+			tgt = "?"
+		}
+		name = styleLink.Render(name + " → " + tgt)
+		size = "symlink"
+	case n.IsDir:
 		name = styleDir.Render(name + "/")
 	}
 	if n.BaseExcluded && n.BasePattern != "" {
