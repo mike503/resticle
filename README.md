@@ -54,6 +54,8 @@ resticle [--config PATH] [--output plain|json] <command> …
 |---------|------|
 | `excludes [root]` | ncdu-style TUI over the exclude file |
 | `check -c PATH` | would path be included/excluded |
+| `init` | `restic init` for each configured repository |
+| `init --repo NAME` | init one repository only |
 | `backup` | loop each repo → one `restic backup` with all sources |
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
@@ -92,6 +94,17 @@ resticle --output plain check -c /home/user/.cache/foo
 ```
 
 Exit `0` included, `2` excluded, `1` error.
+
+### Init
+
+```bash
+resticle init
+resticle init --repo local
+resticle init --dry-run
+```
+
+Uses each repo’s `location` + `password` / `password_file` from config (env
+vars for restic, nothing secret on argv).
 
 ### Backup
 

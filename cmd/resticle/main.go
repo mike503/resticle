@@ -104,6 +104,8 @@ haveCmd:
 		return cmdCheck(configFlag, mode, rest)
 	case "backup":
 		return cmdBackup(configFlag, mode, rest)
+	case "init":
+		return cmdInit(configFlag, mode, rest)
 	case "help":
 		printHelp()
 		return 0
@@ -300,41 +302,10 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 }
 
 func cmdBackup(configFlag string, mode output.Mode, args []string) int {
-	repo := ""
-	dryRun := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-h" || a == "--help":
-			fmt.Print(backupHelp())
-			return 0
-		case a == "--repo":
-			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "resticle: --repo requires a name")
-				return 1
-			}
-			i++
-			repo = args[i]
-		case a == "-n" || a == "--dry-run":
-			dryRun = true
-		case a == "--output":
-			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
-				return 1
-			}
-			i++
-			mode = output.Resolve(args[i], "")
-		case strings.HasPrefix(a, "--output="):
-			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
-		case len(a) > 0 && a[0] == '-':
-			fmt.Fprintf(os.Stderr, "resticle backup: unknown flag %s\n", a)
-			return 1
-		default:
-			fmt.Fprintf(os.Stderr, "resticle backup: unexpected argument %s\n", a)
-			return 1
-		}
+	repo, dryRun, mode, errCode := parseRepoDryRunArgs("backup", backupHelp, mode, args)
+	if errCode >= 0 {
+		return errCode
 	}
-
 	cfg, err := loadConfigRequired(configFlag)
 	if err != nil {
 		return cmdErr(mode, err.Error())
@@ -345,6 +316,61 @@ func cmdBackup(configFlag string, mode output.Mode, args []string) int {
 		Verbose: dryRun && !mode.IsJSON(),
 		Mode:    mode,
 	})
+}
+
+func cmdInit(configFlag string, mode output.Mode, args []string) int {
+	repo, dryRun, mode, errCode := parseRepoDryRunArgs("init", initHelp, mode, args)
+	if errCode >= 0 {
+		return errCode
+	}
+	cfg, err := loadConfigRequired(configFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	return resticx.Init(cfg, resticx.InitOptions{
+		Repo:   repo,
+		DryRun: dryRun,
+		Mode:   mode,
+	})
+}
+
+// parseRepoDryRunArgs parses --repo / --dry-run / --output for backup and init.
+// errCode is -1 when parsing succeeded; otherwise it is the process exit code.
+func parseRepoDryRunArgs(cmd string, helpFn func() string, mode output.Mode, args []string) (repo string, dryRun bool, outMode output.Mode, errCode int) {
+	outMode = mode
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(helpFn())
+			return "", false, outMode, 0
+		case a == "--repo":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --repo requires a name")
+				return "", false, outMode, 1
+			}
+			i++
+			repo = args[i]
+		case a == "-n" || a == "--dry-run":
+			dryRun = true
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return "", false, outMode, 1
+			}
+			i++
+			outMode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			outMode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle %s: unknown flag %s\n", cmd, a)
+			return "", false, outMode, 1
+		default:
+			fmt.Fprintf(os.Stderr, "resticle %s: unexpected argument %s\n", cmd, a)
+			return "", false, outMode, 1
+		}
+	}
+	return repo, dryRun, outMode, -1
 }
 
 func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
@@ -507,6 +533,7 @@ Usage:
 Commands:
   excludes [root]     interactive exclude-file editor (ncdu-style)
   check -c PATH       would PATH be included/excluded
+  init                restic init for each configured repository
   backup              run restic backup for each repository
   help                show this help
 
@@ -525,7 +552,7 @@ Environment:
 Default config path:
   %s
 
-See: resticle excludes -h | resticle check -h | resticle backup -h
+See: resticle excludes -h | resticle check -h | resticle init -h | resticle backup -h
 `, cfg)
 }
 
@@ -554,6 +581,22 @@ Flags:
   --output plain|json output format (JSON result stays include|exclude)
 
 Exit: 0 included, 2 excluded, 1 error
+`
+}
+
+func initHelp() string {
+	return `resticle init — create restic repositories from config
+
+Usage:
+  resticle init [flags]
+
+Loops each repository (or --repo NAME) and runs restic init with
+location/password from config (via environment variables, not argv).
+
+Flags:
+  --repo NAME         only this repository
+  -n, --dry-run       show what would run; do not init
+  --output plain|json NDJSON events or plain logs
 `
 }
 
