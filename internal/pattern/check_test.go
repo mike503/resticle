@@ -1,6 +1,10 @@
 package pattern
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestCheckAncestorStopsDescent(t *testing.T) {
 	m := NewMatcher([]string{"/home/mike/.config"})
@@ -32,8 +36,28 @@ func TestCheckChildGlobCarveOut(t *testing.T) {
 }
 
 func TestCheckEmptyIncluded(t *testing.T) {
-	r := Check(NewMatcher(nil), "/home/mike/x")
+	r := Check(NewMatcher([]string{}), "/home/mike/x")
 	if r.Excluded {
 		t.Fatal("empty patterns => included")
+	}
+}
+
+func TestCheckMarkers(t *testing.T) {
+	dir := t.TempDir()
+	skip := filepath.Join(dir, "skip")
+	_ = os.MkdirAll(skip, 0o755)
+	_ = os.WriteFile(filepath.Join(skip, ".nobackup"), []byte(""), 0o644)
+	_ = os.WriteFile(filepath.Join(skip, "f"), []byte("x"), 0o644)
+
+	stack := &Stack{
+		Patterns: NewMatcher(nil),
+		Markers:  NewMarkers([]string{".nobackup"}, false),
+	}
+	if Check(stack, skip).Excluded {
+		t.Fatal("tagged dir itself not excluded by restic semantics")
+	}
+	r := Check(stack, filepath.Join(skip, "f"))
+	if !r.Excluded || r.Pattern != ".nobackup" {
+		t.Fatalf("content want excluded by .nobackup, got %+v", r)
 	}
 }

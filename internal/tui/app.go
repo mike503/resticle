@@ -28,6 +28,7 @@ type Config struct {
 	Doc      *excludefile.Doc
 	ReadOnly bool
 	Lock     *excludefile.Lock // released on exit when non-nil
+	Markers  *pattern.Markers  // exclude-if-present / CACHEDIR.TAG (from config.yml)
 }
 
 // Result is returned after the TUI exits.
@@ -108,16 +109,21 @@ func Run(cfg Config) (Result, error) {
 	}()
 
 	globs, paths := cfg.Doc.SplitForRoot(cfg.RootPath)
-	var ex tree.Excluder
-	if len(globs) > 0 {
-		ex = pattern.NewMatcher(globs)
+	markers := cfg.Markers
+	if markers == nil {
+		markers = pattern.DefaultMarkers()
+	}
+	var stack tree.Excluder
+	pm := pattern.NewMatcher(globs)
+	if !pm.Empty() || !markers.Empty() {
+		stack = &pattern.Stack{Patterns: pm, Markers: markers}
 	}
 	var book tree.PathBook
 	if len(paths) > 0 {
 		book = excludefile.NewPathSet(paths)
 	}
 
-	root, err := tree.Root(cfg.RootPath, ex, book)
+	root, err := tree.RootWithMarkers(cfg.RootPath, stack, markers, book)
 	if err != nil {
 		return Result{}, err
 	}
@@ -130,7 +136,7 @@ func Run(cfg Config) (Result, error) {
 		cwd:  root,
 		sort: sortByName,
 	}
-	m.status = startupStatus(cfg, globs, paths)
+	m.status = startupStatus(cfg, globs, paths, markers)
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
@@ -144,7 +150,7 @@ func Run(cfg Config) (Result, error) {
 	return fm.result, nil
 }
 
-func startupStatus(cfg Config, globs, paths []string) string {
+func startupStatus(cfg Config, globs, paths []string, markers *pattern.Markers) string {
 	var parts []string
 	if cfg.ReadOnly {
 		parts = append(parts, styleRO.Render("READ-ONLY"))
@@ -155,6 +161,9 @@ func startupStatus(cfg Config, globs, paths []string) string {
 	}
 	if n := len(paths); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d path(s)", n))
+	}
+	if markers != nil && !markers.Empty() {
+		parts = append(parts, "markers on")
 	}
 	parts = append(parts, "w save · q quit")
 	return strings.Join(parts, " · ")

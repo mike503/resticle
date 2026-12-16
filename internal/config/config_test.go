@@ -86,3 +86,57 @@ func TestAutoUpdateDefaultTrue(t *testing.T) {
 		t.Fatal("default true")
 	}
 }
+
+func TestMarkerDefaults(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yml")
+	body := `
+repositories:
+  primary:
+    location: /tmp/repo
+    password: x
+sources:
+  - /etc
+`
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.ExcludeCachesEnabled() {
+		t.Fatal("exclude_caches default true")
+	}
+	if len(c.ExcludeIfPresent) != 1 || c.ExcludeIfPresent[0] != ".nobackup" {
+		t.Fatalf("exclude_if_present=%v", c.ExcludeIfPresent)
+	}
+}
+
+func TestMarkerExplicitEmpty(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yml")
+	body := `
+exclude_caches: false
+exclude_if_present: []
+repositories:
+  primary:
+    location: /tmp/repo
+    password: x
+sources:
+  - /etc
+`
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ExcludeCachesEnabled() {
+		t.Fatal("exclude_caches false")
+	}
+	if len(c.ExcludeIfPresent) != 0 {
+		t.Fatalf("want empty, got %v", c.ExcludeIfPresent)
+	}
+}

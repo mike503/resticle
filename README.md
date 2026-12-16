@@ -19,6 +19,11 @@ See [`config.example.yml`](config.example.yml). Keep it `0600` if it holds passw
 ```yaml
 exclude_file: excludes.txt
 
+# Shared by backup + excludes TUI + check (defaults shown):
+exclude_caches: true              # restic --exclude-caches (CACHEDIR.TAG)
+exclude_if_present:               # restic --exclude-if-present …
+  - .nobackup                     # omit key → [.nobackup]; [] disables
+
 # hostname: optional override (default: machine hostname)
 output: plain   # or json — also RESTICLE_OUTPUT / --output
 
@@ -41,7 +46,6 @@ sources:
 backup:
   extra_args:
     - --one-file-system
-    - --exclude-caches
 ```
 
 ## Commands

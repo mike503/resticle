@@ -3,6 +3,13 @@
 
 exclude_file: excludes.txt
 
+# Shared by backup, excludes TUI, and check (so they cannot drift).
+# omit / true → restic --exclude-caches (valid CACHEDIR.TAG)
+exclude_caches: true
+# omit → [.nobackup]; use [] to disable
+exclude_if_present:
+  - .nobackup
+
 # Optional. If omitted, uses the machine hostname.
 # hostname: homelab
 
@@ -31,4 +38,3 @@ sources:
 backup:
   extra_args:
     - --one-file-system
-    - --exclude-caches

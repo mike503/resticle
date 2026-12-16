@@ -13,6 +13,13 @@ type Excluder interface {
 	MatchingPattern(path string) string
 }
 
+// MarkerDetector tags directories that contain --exclude-if-present / CACHEDIR.TAG
+// markers. The tagged directory is shown as base-excluded in the TUI so it
+// cannot be re-included without removing the marker file.
+type MarkerDetector interface {
+	Detect(dirPath string) string
+}
+
 // PathBook marks absolute paths from the exclude file that sync with checkboxes.
 type PathBook interface {
 	Exact(path string) bool
@@ -51,11 +58,17 @@ type Node struct {
 	sizeExact bool
 
 	excluder Excluder
+	markers  MarkerDetector
 	paths    PathBook
 }
 
 // Root creates a checked root node for an absolute path.
 func Root(absPath string, ex Excluder, paths PathBook) (*Node, error) {
+	return RootWithMarkers(absPath, ex, nil, paths)
+}
+
+// RootWithMarkers is Root plus directory marker detection (exclude-if-present).
+func RootWithMarkers(absPath string, ex Excluder, markers MarkerDetector, paths PathBook) (*Node, error) {
 	absPath = filepath.Clean(absPath)
 	info, err := os.Lstat(absPath)
 	if err != nil {
@@ -67,6 +80,7 @@ func Root(absPath string, ex Excluder, paths PathBook) (*Node, error) {
 		IsDir:    info.IsDir(),
 		State:    Checked,
 		excluder: ex,
+		markers:  markers,
 		paths:    paths,
 	}
 	if absPath == "/" {
@@ -77,6 +91,7 @@ func Root(absPath string, ex Excluder, paths PathBook) (*Node, error) {
 		n.sizeExact = true
 	}
 	n.applyBaseExclude()
+	n.applyMarkerExclude()
 	n.applyPathBook()
 	return n, nil
 }
@@ -94,6 +109,17 @@ func (n *Node) applyBaseExclude() {
 	n.BaseExcluded = true
 	n.BasePattern = n.excluder.MatchingPattern(n.Path)
 	n.State = Unchecked
+}
+
+func (n *Node) applyMarkerExclude() {
+	if n.BaseExcluded || !n.IsDir || n.markers == nil {
+		return
+	}
+	if name := n.markers.Detect(n.Path); name != "" {
+		n.BaseExcluded = true
+		n.BasePattern = name
+		n.State = Unchecked
+	}
 }
 
 func (n *Node) applyPathBook() {
@@ -138,6 +164,7 @@ func (n *Node) EnsureChildren() error {
 			State:    inheritState(n.State),
 			Parent:   n,
 			excluder: n.excluder,
+			markers:  n.markers,
 			paths:    n.paths,
 		}
 		// Symlinks are leaves (restic archives the link, does not follow).
@@ -154,6 +181,7 @@ func (n *Node) EnsureChildren() error {
 			child.sizeExact = true
 		}
 		child.applyBaseExclude()
+		child.applyMarkerExclude()
 		if !child.BaseExcluded {
 			// Path-book overrides inherit when this path (or a descendant) is listed.
 			child.applyPathBook()

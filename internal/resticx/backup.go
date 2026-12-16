@@ -98,6 +98,12 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		} else if !opt.Mode.IsJSON() {
 			fmt.Fprintf(os.Stderr, "resticle: warning: exclude file missing (%s)\n", cfg.ExcludeFile)
 		}
+		if cfg.ExcludeCachesEnabled() {
+			args = append(args, "--exclude-caches")
+		}
+		for _, name := range cfg.MarkersNames() {
+			args = append(args, "--exclude-if-present", name)
+		}
 		args = append(args, cfg.Backup.ExtraArgs...)
 		args = append(args, cfg.Sources...)
 

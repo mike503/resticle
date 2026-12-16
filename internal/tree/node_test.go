@@ -62,6 +62,44 @@ func TestTogglePropagatesAndBubbles(t *testing.T) {
 	}
 }
 
+type stubMarkers struct{ name string }
+
+func (s stubMarkers) Detect(dirPath string) string {
+	if _, err := os.Lstat(filepath.Join(dirPath, s.name)); err == nil {
+		return s.name
+	}
+	return ""
+}
+
+func TestMarkerTagsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	skip := filepath.Join(dir, "skip")
+	_ = os.MkdirAll(filepath.Join(skip, "deep"), 0o755)
+	_ = os.WriteFile(filepath.Join(skip, ".nobackup"), nil, 0o644)
+	_ = os.WriteFile(filepath.Join(skip, "f"), []byte("x"), 0o644)
+
+	root, err := RootWithMarkers(dir, nil, stubMarkers{name: ".nobackup"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = root.EnsureChildren()
+	var skipNode *Node
+	for _, c := range root.Children {
+		if c.Name == "skip" {
+			skipNode = c
+		}
+	}
+	if skipNode == nil || !skipNode.BaseExcluded || skipNode.BasePattern != ".nobackup" {
+		t.Fatalf("skip want marker-excluded, got %+v", skipNode)
+	}
+	_ = skipNode.EnsureChildren()
+	for _, c := range skipNode.Children {
+		if !c.BaseExcluded {
+			t.Fatalf("child %s should inherit base exclude", c.Name)
+		}
+	}
+}
+
 func TestShowSymlinksAsLeaves(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real")

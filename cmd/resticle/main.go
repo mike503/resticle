@@ -228,6 +228,7 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 		Doc:      doc,
 		ReadOnly: readOnly,
 		Lock:     lock,
+		Markers:  resolveMarkers(configFlag),
 	})
 	if err != nil {
 		return cmdErr(mode, err.Error())
@@ -310,7 +311,7 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 	if err != nil {
 		return cmdErr(mode, err.Error())
 	}
-	return runCheck(mode, filePath, checkPath)
+	return runCheck(mode, filePath, checkPath, resolveMarkers(configFlag))
 }
 
 func cmdBackup(configFlag string, mode output.Mode, args []string) int {
@@ -408,6 +409,16 @@ func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
 	return excludefile.DefaultPath()
 }
 
+// resolveMarkers loads exclude-if-present / exclude-caches from config.yml
+// (defaults: .nobackup + CACHEDIR.TAG) so excludes/check match backup.
+func resolveMarkers(configFlag string) *pattern.Markers {
+	cfg, err := loadConfigOptional(configFlag)
+	if err != nil || cfg == nil {
+		return pattern.DefaultMarkers()
+	}
+	return pattern.NewMarkers(cfg.MarkersNames(), cfg.ExcludeCachesEnabled())
+}
+
 type checkMetaJSON struct {
 	ExcludeFile  string `json:"exclude_file"`
 	PatternCount int    `json:"pattern_count"`
@@ -422,7 +433,7 @@ type checkJSON struct {
 	Meta    checkMetaJSON `json:"meta"`
 }
 
-func runCheck(mode output.Mode, excludeFile, target string) int {
+func runCheck(mode output.Mode, excludeFile, target string, markers *pattern.Markers) int {
 	abs, err := filepath.Abs(target)
 	if err != nil {
 		return cmdErr(mode, err.Error())
@@ -437,21 +448,26 @@ func runCheck(mode output.Mode, excludeFile, target string) int {
 		},
 	}
 
+	var patterns []string
 	doc, err := excludefile.OpenRead(excludeFile)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return writeCheck(mode, out, 0)
+		if !os.IsNotExist(err) {
+			return cmdErr(mode, err.Error())
 		}
-		return cmdErr(mode, err.Error())
-	}
-	patterns := doc.Patterns()
-	out.Meta = checkMetaJSON{
-		ExcludeFile:  doc.Path,
-		PatternCount: len(patterns),
-		FileExists:   true,
+	} else {
+		patterns = doc.Patterns()
+		out.Meta = checkMetaJSON{
+			ExcludeFile:  doc.Path,
+			PatternCount: len(patterns),
+			FileExists:   true,
+		}
 	}
 
-	r := pattern.Check(pattern.NewMatcher(patterns), abs)
+	stack := &pattern.Stack{
+		Patterns: pattern.NewMatcher(patterns),
+		Markers:  markers,
+	}
+	r := pattern.Check(stack, abs)
 	if r.Excluded {
 		out.Result = "exclude"
 		out.HitPath = r.HitPath

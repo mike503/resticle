@@ -13,18 +13,24 @@ type CheckResult struct {
 	Pattern  string // pattern that caused the hit (best-effort)
 }
 
+// Checker is anything that can answer exclude queries (Matcher, Markers, Stack).
+type Checker interface {
+	Excludes(path string) bool
+	MatchingPattern(path string) string
+}
+
 // Check reports whether path is excluded, considering excluded ancestors.
-func Check(m *Matcher, path string) CheckResult {
+func Check(c Checker, path string) CheckResult {
 	path = filepath.Clean(path)
 	res := CheckResult{Path: path}
-	if m == nil || m.Empty() {
+	if c == nil {
 		return res
 	}
 	for _, p := range ancestorChain(path) {
-		if m.Excludes(p) {
+		if c.Excludes(p) {
 			res.Excluded = true
 			res.HitPath = p
-			res.Pattern = m.MatchingPattern(p)
+			res.Pattern = c.MatchingPattern(p)
 			return res
 		}
 	}
