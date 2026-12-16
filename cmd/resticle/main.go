@@ -48,9 +48,11 @@ func run(args []string) int {
 			wantVersion = true
 			i++
 		case a == "--json":
+			warnDeprecatedOutput("--json", "json")
 			cliOutput = "json"
 			i++
 		case a == "--plain":
+			warnDeprecatedOutput("--plain", "plain")
 			cliOutput = "plain"
 			i++
 		case a == "--output":
@@ -181,8 +183,10 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 			i++
 			fileFlag = args[i]
 		case a == "--json":
+			warnDeprecatedOutput("--json", "json")
 			mode = output.JSON
 		case a == "--plain":
+			warnDeprecatedOutput("--plain", "plain")
 			mode = output.Plain
 		case a == "--output":
 			if i+1 >= len(args) {
@@ -280,8 +284,10 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 			i++
 			checkPath = args[i]
 		case a == "--json":
+			warnDeprecatedOutput("--json", "json")
 			mode = output.JSON
 		case a == "--plain":
+			warnDeprecatedOutput("--plain", "plain")
 			mode = output.Plain
 		case a == "--output":
 			if i+1 >= len(args) {
@@ -368,8 +374,10 @@ func parseRepoDryRunArgs(cmd string, helpFn func() string, mode output.Mode, arg
 		case a == "-n" || a == "--dry-run":
 			dryRun = true
 		case a == "--json":
+			warnDeprecatedOutput("--json", "json")
 			outMode = output.JSON
 		case a == "--plain":
+			warnDeprecatedOutput("--plain", "plain")
 			outMode = output.Plain
 		case a == "--output":
 			if i+1 >= len(args) {
@@ -389,6 +397,10 @@ func parseRepoDryRunArgs(cmd string, helpFn func() string, mode output.Mode, arg
 		}
 	}
 	return repo, dryRun, outMode, -1
+}
+
+func warnDeprecatedOutput(flag, mode string) {
+	fmt.Fprintf(os.Stderr, "resticle: %s is deprecated; use --output %s instead\n", flag, mode)
 }
 
 func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
@@ -559,8 +571,6 @@ Global:
   --config PATH       config.yml (default: $RESTICLE_CONFIG or
                       ~/.config/resticle/config.yml)
   --output MODE       plain (default) | json
-  --json              shorthand for --output json
-  --plain             shorthand for --output plain
   -V, --version
   -h, --help
 
@@ -585,7 +595,6 @@ Usage:
 Flags:
   -f, --file PATH     exclude file (overrides config exclude_file)
   --output plain|json post-TUI result format
-  --json / --plain    shorthand for --output
 `
 }
 
@@ -600,7 +609,6 @@ Flags:
   -c, --check PATH    path to evaluate
   -f, --file PATH     exclude file (overrides config)
   --output plain|json output format (JSON result stays include|exclude)
-  --json / --plain    shorthand for --output
 
 Exit: 0 included, 2 excluded, 1 error
 `
@@ -619,7 +627,6 @@ Flags:
   --repo NAME         only this repository
   -n, --dry-run       show what would run; do not init
   --output plain|json NDJSON events or plain logs
-  --json / --plain    shorthand for --output
 `
 }
 
@@ -637,6 +644,5 @@ Flags:
   --repo NAME         only this repository
   -n, --dry-run       pass --dry-run to restic; print loop plan
   --output plain|json NDJSON events or plain logs
-  --json / --plain    shorthand for --output
 `
 }

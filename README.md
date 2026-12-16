@@ -47,7 +47,7 @@ backup:
 ## Commands
 
 ```bash
-resticle [--config PATH] [--output plain|json|--json|--plain] <command> …
+resticle [--config PATH] [--output plain|json] <command> …
 ```
 
 | Command | What |
@@ -60,10 +60,11 @@ resticle [--config PATH] [--output plain|json|--json|--plain] <command> …
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
 
-**Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--output` / `--json` / `--plain` (CLI wins).
+**Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--output` (CLI wins).
 In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
 (`{"event":"restic","repo":"…","level":"info"|"warn",…}` — stdout→info, stderr→warn);
 restic is also invoked with `--json` so its status objects appear as `data`.
+(`--json` / `--plain` still work but print a deprecation notice; use `--output`.)
 
 | Env | Purpose | Default |
 |-----|---------|---------|
@@ -87,9 +88,9 @@ sync with the tree. Lock: `.<file>.tmp` (nano-style).
 ### Check
 
 ```bash
-resticle check --json -c /home/user/.cache/foo
+resticle --output json check -c /home/user/.cache/foo
 # {"path":"...","result":"exclude",...}   # result values stay include|exclude
-resticle check --plain -c /home/user/.cache/foo
+resticle --output plain check -c /home/user/.cache/foo
 # exclude  /home/user/.cache/foo
 ```
 
