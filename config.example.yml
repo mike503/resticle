@@ -1,25 +1,20 @@
 # Example resticle config — copy to ~/.config/resticle/config.yml (mode 0600)
 # and edit. Keep this file out of git if it contains passwords.
+#
+# Only set keys you need to override; commented blocks show defaults.
 
-exclude_file: excludes.txt
+# exclude:
+#   file: excludes.txt          # default (next to this config)
+#   caches: true                # default → restic --exclude-caches
+#   present:                    # default → --exclude-if-present …
+#     - .nobackup               # use present: [] to disable
 
-# Shared by backup, excludes TUI, and check (so they cannot drift).
-# omit / true → restic --exclude-caches (valid CACHEDIR.TAG)
-exclude_caches: true
-# omit → [.nobackup]; use [] to disable
-exclude_if_present:
-  - .nobackup
-
-# Optional. If omitted, uses the machine hostname.
-# hostname: homelab
-
-# plain (default) | json — overridden by RESTICLE_OUTPUT or --output
-output: plain
+# hostname: homelab             # default: machine hostname
+# output: plain                 # or json — also RESTICLE_OUTPUT / --output
 
 restic:
-  # Optional. Default: "restic" on $PATH.
-  # path: /usr/local/bin/restic
-  auto_update: true
+  # path: /usr/local/bin/restic # default: "restic" on $PATH
+  # auto_update: true           # default; set false to skip self-update + warnings
 
 repositories:
   primary:

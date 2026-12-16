@@ -404,7 +404,7 @@ func resolveExcludeFile(configFlag, fileFlag string) (string, error) {
 		return "", err
 	}
 	if cfg != nil {
-		return cfg.ExcludeFile, nil
+		return cfg.ExcludeFile(), nil
 	}
 	return excludefile.DefaultPath()
 }
@@ -600,7 +600,7 @@ Usage:
   resticle excludes [flags] [root]
 
 Flags:
-  -f, --file PATH     exclude file (overrides config exclude_file)
+  -f, --file PATH     exclude file (overrides config exclude.file)
   --output plain|json post-TUI result format
 `
 }

@@ -41,7 +41,7 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 
 	if !opt.DryRun {
 		if err := MaybeSelfUpdate(cfg); err != nil {
-			output.Warnf("resticle: self-update skipped: %v\n", err)
+			output.Warnf("resticle: self-update skipped: %v (set restic.auto_update: false to disable this warning)\n", err)
 		}
 	}
 
@@ -93,10 +93,10 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		if cfg.Hostname != "" {
 			args = append(args, "--host", cfg.Hostname)
 		}
-		if _, err := os.Stat(cfg.ExcludeFile); err == nil {
-			args = append(args, "--exclude-file", cfg.ExcludeFile)
+		if _, err := os.Stat(cfg.ExcludeFile()); err == nil {
+			args = append(args, "--exclude-file", cfg.ExcludeFile())
 		} else if !opt.Mode.IsJSON() {
-			fmt.Fprintf(os.Stderr, "resticle: warning: exclude file missing (%s)\n", cfg.ExcludeFile)
+			fmt.Fprintf(os.Stderr, "resticle: warning: exclude file missing (%s)\n", cfg.ExcludeFile())
 		}
 		if cfg.ExcludeCachesEnabled() {
 			args = append(args, "--exclude-caches")

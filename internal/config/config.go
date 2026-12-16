@@ -11,22 +11,15 @@ import (
 )
 
 const (
-	envConfig     = "RESTICLE_CONFIG"
-	appDirName    = "resticle"
-	defaultName   = "config.yml"
-	defaultExcl   = "excludes.txt"
+	envConfig   = "RESTICLE_CONFIG"
+	appDirName  = "resticle"
+	defaultName = "config.yml"
+	defaultExcl = "excludes.txt"
 )
 
 // Config is the on-disk resticle config.yml.
 type Config struct {
-	ExcludeFile string `yaml:"exclude_file"`
-	// ExcludeCaches maps to restic --exclude-caches (CACHEDIR.TAG).
-	// nil => true. Shared by backup and excludes/check.
-	ExcludeCaches *bool `yaml:"exclude_caches"`
-	// ExcludeIfPresent maps to restic --exclude-if-present.
-	// nil => [".nobackup"]; empty list disables. Shared by backup and excludes/check.
-	ExcludeIfPresent []string `yaml:"exclude_if_present"`
-
+	Exclude      Exclude               `yaml:"exclude"`
 	Hostname     string                `yaml:"hostname"`
 	Output       string                `yaml:"output"` // "plain" (default) or "json"
 	Restic       Restic                `yaml:"restic"`
@@ -37,6 +30,18 @@ type Config struct {
 	// Resolved after load (not from yaml).
 	Path string `yaml:"-"` // absolute path to config.yml
 	Dir  string `yaml:"-"` // directory containing config.yml
+}
+
+// Exclude holds shared exclude-file + marker settings for backup / excludes / check.
+// All fields are optional; omit the whole block to use defaults.
+type Exclude struct {
+	// File is the restic exclude-file path (default: excludes.txt next to config).
+	File string `yaml:"file"`
+	// Caches maps to restic --exclude-caches. nil => true.
+	Caches *bool `yaml:"caches"`
+	// Present maps to restic --exclude-if-present.
+	// nil => [".nobackup"]; empty list disables.
+	Present []string `yaml:"present"`
 }
 
 type Restic struct {
@@ -99,17 +104,17 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) resolve() error {
-	if c.ExcludeFile == "" {
-		c.ExcludeFile = defaultExcl
+	if c.Exclude.File == "" {
+		c.Exclude.File = defaultExcl
 	}
-	if !filepath.IsAbs(c.ExcludeFile) {
-		c.ExcludeFile = filepath.Join(c.Dir, c.ExcludeFile)
+	if !filepath.IsAbs(c.Exclude.File) {
+		c.Exclude.File = filepath.Join(c.Dir, c.Exclude.File)
 	}
-	c.ExcludeFile = filepath.Clean(c.ExcludeFile)
+	c.Exclude.File = filepath.Clean(c.Exclude.File)
 
 	// Omitted key → nil → default .nobackup. Explicit [] disables.
-	if c.ExcludeIfPresent == nil {
-		c.ExcludeIfPresent = []string{".nobackup"}
+	if c.Exclude.Present == nil {
+		c.Exclude.Present = []string{".nobackup"}
 	}
 
 	if c.Hostname == "" {
@@ -150,12 +155,20 @@ func (r Restic) AutoUpdateEnabled() bool {
 	return *r.AutoUpdate
 }
 
+// ExcludeFile returns the resolved exclude-file path.
+func (c *Config) ExcludeFile() string {
+	if c == nil {
+		return ""
+	}
+	return c.Exclude.File
+}
+
 // ExcludeCachesEnabled defaults to true when unset.
 func (c *Config) ExcludeCachesEnabled() bool {
-	if c == nil || c.ExcludeCaches == nil {
+	if c == nil || c.Exclude.Caches == nil {
 		return true
 	}
-	return *c.ExcludeCaches
+	return *c.Exclude.Caches
 }
 
 // MarkersNames returns configured --exclude-if-present names (may be empty).
@@ -163,7 +176,7 @@ func (c *Config) MarkersNames() []string {
 	if c == nil {
 		return []string{".nobackup"}
 	}
-	return c.ExcludeIfPresent
+	return c.Exclude.Present
 }
 
 // ResticBinary returns the configured restic path or "restic".

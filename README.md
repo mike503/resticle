@@ -17,24 +17,20 @@ Default: `~/.config/resticle/config.yml` (or `$RESTICLE_CONFIG`).
 See [`config.example.yml`](config.example.yml). Keep it `0600` if it holds passwords.
 
 ```yaml
-exclude_file: excludes.txt
-
-# Shared by backup + excludes TUI + check (defaults shown):
-exclude_caches: true              # restic --exclude-caches (CACHEDIR.TAG)
-exclude_if_present:               # restic --exclude-if-present …
-  - .nobackup                     # omit key → [.nobackup]; [] disables
-
-# hostname: optional override (default: machine hostname)
-output: plain   # or json — also RESTICLE_OUTPUT / --output
-
-restic:
-  # path: /usr/local/bin/restic   # optional PATH override
-  auto_update: true               # periodic `restic self-update` (7d stamp)
+# Defaults (omit unless overriding):
+# exclude:
+#   file: excludes.txt
+#   caches: true                 # --exclude-caches (CACHEDIR.TAG)
+#   present: [.nobackup]         # --exclude-if-present; [] disables
+# hostname: <machine>
+# output: plain
+# restic:
+#   auto_update: true            # set false to skip self-update + warnings
 
 repositories:
   primary:
     location: rest:https://backup.example/repo
-    password: "…"                 # or password_file: …
+    password: "…"                # or password_file: …
   local:
     location: /mnt/backup/restic-local
     password_file: local.pass

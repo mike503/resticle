@@ -78,7 +78,7 @@ func MaybeSelfUpdate(cfg *config.Config) error {
 		return err
 	}
 	if !writableForReplace(bin) {
-		fmt.Fprintf(os.Stderr, "resticle: cannot self-update %s (not writable); skipping\n", bin)
+		fmt.Fprintf(os.Stderr, "resticle: cannot self-update %s (not writable); skipping (set restic.auto_update: false to disable this warning)\n", bin)
 		return nil
 	}
 	fmt.Fprintf(os.Stderr, "resticle: restic self-update (%s)\n", bin)

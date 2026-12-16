@@ -10,7 +10,8 @@ func TestLoadResolvesRelativePaths(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yml")
 	body := `
-exclude_file: excludes.txt
+exclude:
+  file: excludes.txt
 hostname: testhost
 restic:
   path: /usr/bin/restic
@@ -40,8 +41,8 @@ backup:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ExcludeFile != filepath.Join(dir, "excludes.txt") {
-		t.Fatalf("exclude_file=%s", c.ExcludeFile)
+	if c.ExcludeFile() != filepath.Join(dir, "excludes.txt") {
+		t.Fatalf("exclude.file=%s", c.ExcludeFile())
 	}
 	if c.Hostname != "testhost" {
 		t.Fatalf("hostname=%s", c.Hostname)
@@ -106,10 +107,13 @@ sources:
 		t.Fatal(err)
 	}
 	if !c.ExcludeCachesEnabled() {
-		t.Fatal("exclude_caches default true")
+		t.Fatal("exclude.caches default true")
 	}
-	if len(c.ExcludeIfPresent) != 1 || c.ExcludeIfPresent[0] != ".nobackup" {
-		t.Fatalf("exclude_if_present=%v", c.ExcludeIfPresent)
+	if len(c.Exclude.Present) != 1 || c.Exclude.Present[0] != ".nobackup" {
+		t.Fatalf("exclude.present=%v", c.Exclude.Present)
+	}
+	if c.ExcludeFile() != filepath.Join(dir, "excludes.txt") {
+		t.Fatalf("exclude.file default=%s", c.ExcludeFile())
 	}
 }
 
@@ -117,8 +121,9 @@ func TestMarkerExplicitEmpty(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yml")
 	body := `
-exclude_caches: false
-exclude_if_present: []
+exclude:
+  caches: false
+  present: []
 repositories:
   primary:
     location: /tmp/repo
@@ -134,9 +139,9 @@ sources:
 		t.Fatal(err)
 	}
 	if c.ExcludeCachesEnabled() {
-		t.Fatal("exclude_caches false")
+		t.Fatal("exclude.caches false")
 	}
-	if len(c.ExcludeIfPresent) != 0 {
-		t.Fatalf("want empty, got %v", c.ExcludeIfPresent)
+	if len(c.Exclude.Present) != 0 {
+		t.Fatalf("want empty, got %v", c.Exclude.Present)
 	}
 }
