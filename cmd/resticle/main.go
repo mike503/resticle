@@ -48,13 +48,9 @@ func run(args []string) int {
 			wantVersion = true
 			i++
 		case a == "--json":
-			warnDeprecatedOutput("--json", "json")
-			cliOutput = "json"
-			i++
+			return rejectDeprecatedOutput("--json", "json")
 		case a == "--plain":
-			warnDeprecatedOutput("--plain", "plain")
-			cliOutput = "plain"
-			i++
+			return rejectDeprecatedOutput("--plain", "plain")
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -183,11 +179,9 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 			i++
 			fileFlag = args[i]
 		case a == "--json":
-			warnDeprecatedOutput("--json", "json")
-			mode = output.JSON
+			return rejectDeprecatedOutput("--json", "json")
 		case a == "--plain":
-			warnDeprecatedOutput("--plain", "plain")
-			mode = output.Plain
+			return rejectDeprecatedOutput("--plain", "plain")
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -284,11 +278,9 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 			i++
 			checkPath = args[i]
 		case a == "--json":
-			warnDeprecatedOutput("--json", "json")
-			mode = output.JSON
+			return rejectDeprecatedOutput("--json", "json")
 		case a == "--plain":
-			warnDeprecatedOutput("--plain", "plain")
-			mode = output.Plain
+			return rejectDeprecatedOutput("--plain", "plain")
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -374,11 +366,9 @@ func parseRepoDryRunArgs(cmd string, helpFn func() string, mode output.Mode, arg
 		case a == "-n" || a == "--dry-run":
 			dryRun = true
 		case a == "--json":
-			warnDeprecatedOutput("--json", "json")
-			outMode = output.JSON
+			return "", false, outMode, rejectDeprecatedOutput("--json", "json")
 		case a == "--plain":
-			warnDeprecatedOutput("--plain", "plain")
-			outMode = output.Plain
+			return "", false, outMode, rejectDeprecatedOutput("--plain", "plain")
 		case a == "--output":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
@@ -399,8 +389,9 @@ func parseRepoDryRunArgs(cmd string, helpFn func() string, mode output.Mode, arg
 	return repo, dryRun, outMode, -1
 }
 
-func warnDeprecatedOutput(flag, mode string) {
+func rejectDeprecatedOutput(flag, mode string) int {
 	fmt.Fprintf(os.Stderr, "resticle: %s is deprecated; use --output %s instead\n", flag, mode)
+	return 1
 }
 
 func resolveExcludeFile(configFlag, fileFlag string) (string, error) {

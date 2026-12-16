@@ -64,7 +64,7 @@ resticle [--config PATH] [--output plain|json] <command> …
 In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
 (`{"event":"restic","repo":"…","level":"info"|"warn",…}` — stdout→info, stderr→warn);
 restic is also invoked with `--json` so its status objects appear as `data`.
-(`--json` / `--plain` still work but print a deprecation notice; use `--output`.)
+(`--json` / `--plain` are rejected with a deprecation notice; use `--output`.)
 
 | Env | Purpose | Default |
 |-----|---------|---------|
