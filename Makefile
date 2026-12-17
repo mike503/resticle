@@ -1,16 +1,23 @@
 APP      := resticle
-VERSION  := $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.1.0-dev)
-LDFLAGS  := -s -w -X main.Version=$(VERSION)
-GOFLAGS  := -trimpath
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.1.0-dev)
+# Strip leading v from semver tags for artifact names / embedded version.
+VERSION_STRIPPED := $(patsubst v%,%,$(VERSION))
+GOOS    ?= $(shell go env GOOS)
+GOARCH  ?= $(shell go env GOARCH)
+BIN     := bin/$(APP)
+DISTDIR := dist
+DISTBIN := $(DISTDIR)/$(APP)-$(VERSION_STRIPPED)-$(GOOS)-$(GOARCH)
+LDFLAGS := -s -w -X main.Version=$(VERSION_STRIPPED)
+GOFLAGS := -trimpath
+
 export CGO_ENABLED := 0
 
-.PHONY: all build test vet clean cross \
-	linux-amd64 linux-arm64 windows-amd64 darwin-arm64
+.PHONY: all build test vet fmt tidy smoke dist dist-all dist-windows clean install
 
-all: build
+all: test build
 
 build:
-	go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o bin/$(APP) ./cmd/resticle
+	go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/resticle
 
 test:
 	go test ./...
@@ -18,23 +25,37 @@ test:
 vet:
 	go vet ./...
 
-clean:
-	rm -rf bin dist
+fmt:
+	gofmt -w $$(find . -name '*.go' -not -path './.git/*')
 
-cross: linux-amd64 linux-arm64 windows-amd64 darwin-arm64
+tidy:
+	go mod tidy
 
-linux-amd64:
-	GOOS=linux GOARCH=amd64 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' \
-		-o dist/$(APP)-linux-amd64 ./cmd/resticle
+smoke: build
+	$(BIN) -V
+	$(BIN) help >/dev/null
 
-linux-arm64:
-	GOOS=linux GOARCH=arm64 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' \
-		-o dist/$(APP)-linux-arm64 ./cmd/resticle
+dist:
+	@mkdir -p $(DISTDIR)
+	GOOS=$(GOOS) GOARCH=$(GOARCH) go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DISTBIN) ./cmd/resticle
+	cd $(DISTDIR) && sha256sum "$$(basename $(DISTBIN))" > "$$(basename $(DISTBIN)).sha256"
+	@ls -l $(DISTBIN) $(DISTBIN).sha256
 
-windows-amd64:
+dist-windows:
+	@mkdir -p $(DISTDIR)
 	GOOS=windows GOARCH=amd64 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' \
-		-o dist/$(APP)-windows-amd64.exe ./cmd/resticle
+		-o $(DISTDIR)/$(APP)-$(VERSION_STRIPPED)-windows-amd64.exe ./cmd/resticle
+	cd $(DISTDIR) && sha256sum $(APP)-$(VERSION_STRIPPED)-windows-amd64.exe \
+		> $(APP)-$(VERSION_STRIPPED)-windows-amd64.exe.sha256
 
-darwin-arm64:
-	GOOS=darwin GOARCH=arm64 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' \
-		-o dist/$(APP)-darwin-arm64 ./cmd/resticle
+# Cross-compile targets used in CI / release (linux amd64/arm64 + windows amd64).
+dist-all:
+	$(MAKE) dist GOOS=linux GOARCH=amd64
+	$(MAKE) dist GOOS=linux GOARCH=arm64
+	$(MAKE) dist-windows
+
+clean:
+	rm -rf bin/ $(DISTDIR)/
+
+install: build
+	install -m 755 $(BIN) $${GOBIN:-$$HOME/go/bin}/$(APP)

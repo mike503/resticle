@@ -153,8 +153,8 @@ func loadConfigRequired(configFlag string) (*config.Config, error) {
 func printVersion(mode output.Mode) int {
 	if mode.IsJSON() {
 		_ = output.Encode(map[string]string{
-			"resticle":         Version,
-			"restic_verified":  VerifiedRestic,
+			"resticle":        Version,
+			"restic_verified": VerifiedRestic,
 		})
 		return 0
 	}
