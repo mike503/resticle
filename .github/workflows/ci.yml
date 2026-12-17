@@ -10,15 +10,10 @@ permissions:
   contents: read
 
 jobs:
+  # Path/exclude logic is Unix/restic-oriented; run the suite on Linux.
+  # Windows binaries are still produced via cross-compile in dist/release.
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +23,6 @@ jobs:
           cache: true
 
       - name: Format
-        if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)"
 
       - run: go vet ./...
@@ -36,11 +30,9 @@ jobs:
       - run: go test ./...
 
       - name: Race detector
-        if: runner.os == 'Linux'
         run: go test -race ./...
 
       - name: Smoke build
-        if: runner.os == 'Linux'
         run: make smoke
 
   # Snapshot binaries on main (Actions artifacts only — not a GitHub Release).
