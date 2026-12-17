@@ -42,3 +42,32 @@ jobs:
       - name: Smoke build
         if: runner.os == 'Linux'
         run: make smoke
+
+  # Snapshot binaries on main (Actions artifacts only — not a GitHub Release).
+  dist:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Version from SHA
+        id: ver
+        run: echo "version=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Dist
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: make dist-all VERSION="$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resticle-${{ steps.ver.outputs.version }}
+          path: dist/resticle-*
+          if-no-files-found: error
+          retention-days: 14
