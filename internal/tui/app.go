@@ -44,6 +44,7 @@ type model struct {
 	root     *tree.Node
 	cwd      *tree.Node
 	cursor   int
+	scroll   int // first visible row (ncdu-style: cursor moves in-view before list scrolls)
 	sort     sortMode
 	status   string
 	width    int
@@ -179,6 +180,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.ensureCursorVisible()
 		return m, nil
 	case tea.KeyMsg:
 		switch {
@@ -189,10 +191,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(msg, keys.Up):
 			if m.cursor > 0 {
 				m.cursor--
+				m.ensureCursorVisible()
 			}
 		case key.Matches(msg, keys.Down):
 			if m.cursor < m.rowCount()-1 {
 				m.cursor++
+				m.ensureCursorVisible()
 			}
 		case key.Matches(msg, keys.PageUp):
 			m.pageBy(-m.listHeight())
@@ -227,6 +231,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.status = "sort: name"
 			}
 			m.cursor = m.parentOffset()
+			m.scroll = 0
 		case key.Matches(msg, keys.Save):
 			return m.saveAndMaybeQuit()
 		}
@@ -273,6 +278,37 @@ func (m *model) pageBy(delta int) {
 	if m.cursor > max {
 		m.cursor = max
 	}
+	// Keep relative position in the page when paging (ncdu-ish).
+	m.scroll += delta
+	m.clampScroll()
+	m.ensureCursorVisible()
+}
+
+// ensureCursorVisible adjusts scroll so cursor stays in the viewport.
+// Cursor moves within the page first; the list only scrolls at the edges.
+func (m *model) ensureCursorVisible() {
+	h := m.listHeight()
+	if m.cursor < m.scroll {
+		m.scroll = m.cursor
+	} else if m.cursor >= m.scroll+h {
+		m.scroll = m.cursor - h + 1
+	}
+	m.clampScroll()
+}
+
+func (m *model) clampScroll() {
+	h := m.listHeight()
+	rows := m.rowCount()
+	maxScroll := rows - h
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	if m.scroll < 0 {
+		m.scroll = 0
+	}
+	if m.scroll > maxScroll {
+		m.scroll = maxScroll
+	}
 }
 
 func (m *model) entries() []*tree.Node {
@@ -317,6 +353,7 @@ func (m *model) enterDir() {
 	_ = n.EnsureChildren()
 	m.cwd = n
 	m.cursor = m.parentOffset()
+	m.scroll = 0
 	if err := n.LoadErr(); err != nil {
 		m.status = styleErr.Render(err.Error())
 	} else {
@@ -340,6 +377,8 @@ func (m *model) leaveDir() {
 			break
 		}
 	}
+	m.scroll = 0
+	m.ensureCursorVisible()
 	m.status = m.cwd.Path
 }
 
@@ -418,10 +457,8 @@ func (m model) View() string {
 	ents := m.entries()
 	rows := m.rowCount()
 	listHeight := m.listHeight()
-	start := 0
-	if m.cursor >= listHeight {
-		start = m.cursor - listHeight + 1
-	}
+	m.clampScroll()
+	start := m.scroll
 	end := start + listHeight
 	if end > rows {
 		end = rows
