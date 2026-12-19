@@ -59,6 +59,7 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 	}
 
 	var failed, ok int
+	var codes []int
 	for _, name := range names {
 		repo := cfg.Repositories[name]
 		if opt.Mode.IsJSON() {
@@ -79,6 +80,7 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		if err != nil {
 			code := 1
 			emitRepoDone(opt.Mode, name, repo.Location, &code, err.Error())
+			codes = append(codes, 1)
 			failed++
 			continue
 		}
@@ -120,10 +122,12 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		if err != nil {
 			c := 1
 			emitRepoDone(opt.Mode, name, repo.Location, &c, err.Error())
+			codes = append(codes, 1)
 			failed++
 			continue
 		}
 		emitRepoDone(opt.Mode, name, repo.Location, &code, "")
+		codes = append(codes, code)
 		if code != 0 {
 			if !opt.Mode.IsJSON() {
 				fmt.Fprintf(os.Stderr, "resticle: repo %s: restic exited %d\n", name, code)
@@ -144,10 +148,7 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		})
 	}
 
-	if failed > 0 {
-		return 1
-	}
-	return 0
+	return CombineExit(codes...)
 }
 
 func emitRepoDone(mode output.Mode, name, location string, code *int, errMsg string) {

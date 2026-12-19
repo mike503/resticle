@@ -51,6 +51,7 @@ type model struct {
 	height   int
 	result   Result
 	quitting bool
+	checker  pattern.Checker
 }
 
 var (
@@ -132,12 +133,17 @@ func Run(cfg Config) (Result, error) {
 		_ = root.EnsureChildren()
 	}
 	m := model{
-		cfg:  cfg,
-		root: root,
-		cwd:  root,
-		sort: sortByName,
+		cfg:     cfg,
+		root:    root,
+		cwd:     root,
+		sort:    sortByName,
+		checker: stack,
+	}
+	if m.checker == nil {
+		m.checker = pm
 	}
 	m.status = startupStatus(cfg, globs, paths, markers)
+	m.refreshWhy()
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
@@ -192,16 +198,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor > 0 {
 				m.cursor--
 				m.ensureCursorVisible()
+				m.refreshWhy()
 			}
 		case key.Matches(msg, keys.Down):
 			if m.cursor < m.rowCount()-1 {
 				m.cursor++
 				m.ensureCursorVisible()
+				m.refreshWhy()
 			}
 		case key.Matches(msg, keys.PageUp):
 			m.pageBy(-m.listHeight())
+			m.refreshWhy()
 		case key.Matches(msg, keys.PageDown):
 			m.pageBy(m.listHeight())
+			m.refreshWhy()
 		case key.Matches(msg, keys.Enter):
 			if m.onParentRow() {
 				m.leaveDir()
@@ -232,6 +242,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.cursor = m.parentOffset()
 			m.scroll = 0
+			m.ensureCursorVisible()
+			m.refreshWhy()
 		case key.Matches(msg, keys.Save):
 			return m.saveAndMaybeQuit()
 		}
@@ -357,7 +369,7 @@ func (m *model) enterDir() {
 	if err := n.LoadErr(); err != nil {
 		m.status = styleErr.Render(err.Error())
 	} else {
-		m.status = fmt.Sprintf("%d entries", len(n.Children))
+		m.refreshWhy()
 	}
 }
 
@@ -379,7 +391,7 @@ func (m *model) leaveDir() {
 	}
 	m.scroll = 0
 	m.ensureCursorVisible()
-	m.status = m.cwd.Path
+	m.refreshWhy()
 }
 
 func (m *model) toggleCursor() {
@@ -400,7 +412,7 @@ func (m *model) toggleCursor() {
 		return
 	}
 	n.Toggle()
-	m.status = fmt.Sprintf("%s → %s", n.Name, n.State.Symbol())
+	m.refreshWhy()
 }
 
 func (m *model) setCursor(s tree.State) {
@@ -417,7 +429,59 @@ func (m *model) setCursor(s tree.State) {
 		return
 	}
 	n.SetState(s)
-	m.status = fmt.Sprintf("%s → %s", n.Name, n.State.Symbol())
+	m.refreshWhy()
+}
+
+func (m *model) refreshWhy() {
+	if m.onParentRow() {
+		m.status = "..  parent directory"
+		return
+	}
+	n := m.cursorNode()
+	if n == nil {
+		return
+	}
+	why := "include"
+	switch {
+	case n.BaseExcluded && n.BasePattern != "":
+		why = "exclude: " + n.BasePattern
+		if n.Parent != nil && n.Parent.BaseExcluded && n.Parent.Path != n.Path {
+			why = "exclude: under " + n.BasePattern
+		}
+	case n.BaseExcluded:
+		why = "exclude: base pattern"
+	case n.State == tree.Unchecked && n.Explicit:
+		why = "exclude: " + n.Path
+	case n.State == tree.Unchecked && n.Parent != nil && n.Parent.State == tree.Unchecked:
+		why = "exclude: parent"
+	case n.State == tree.Unchecked:
+		why = "exclude"
+	case n.State == tree.Partial:
+		why = "partial"
+	default:
+		why = explainChecker(m.checker, n.Path)
+	}
+	m.status = fmt.Sprintf("%s  %s", n.Name, why)
+}
+
+func explainChecker(c pattern.Checker, path string) string {
+	if c == nil {
+		return "include"
+	}
+	if s, ok := c.(*pattern.Stack); ok {
+		return s.Explain(path)
+	}
+	if pm, ok := c.(*pattern.Matcher); ok {
+		return pm.Explain(path)
+	}
+	r := pattern.Check(c, path)
+	if r.Excluded {
+		if r.Pattern != "" {
+			return "exclude: " + r.Pattern
+		}
+		return "exclude"
+	}
+	return "include"
 }
 
 func (m model) saveAndMaybeQuit() (tea.Model, tea.Cmd) {

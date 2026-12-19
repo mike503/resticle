@@ -153,3 +153,25 @@ func (s *Stack) MatchingPattern(path string) string {
 	}
 	return ""
 }
+
+// Explain describes why path is included or excluded.
+func (s *Stack) Explain(path string) string {
+	if s == nil {
+		return "include"
+	}
+	if s.Excludes(path) {
+		if s.Patterns != nil && s.Patterns.Excludes(path) {
+			return s.Patterns.Explain(path)
+		}
+		if s.Markers != nil {
+			if p := s.Markers.MatchingPattern(path); p != "" {
+				return "exclude: " + p
+			}
+		}
+		return "exclude"
+	}
+	if s.Patterns != nil {
+		return s.Patterns.Explain(path)
+	}
+	return "include"
+}

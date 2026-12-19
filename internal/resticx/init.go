@@ -48,6 +48,7 @@ func Init(cfg *config.Config, opt InitOptions) int {
 	}
 
 	var failed, ok int
+	var codes []int
 	for _, name := range names {
 		repo := cfg.Repositories[name]
 		if opt.Mode.IsJSON() {
@@ -75,6 +76,7 @@ func Init(cfg *config.Config, opt InitOptions) int {
 				fmt.Fprintf(os.Stderr, "resticle: would run: %s init  (RESTIC_REPOSITORY=%s)\n", bin, repo.Location)
 			}
 			ok++
+			codes = append(codes, 0)
 			continue
 		}
 
@@ -82,6 +84,7 @@ func Init(cfg *config.Config, opt InitOptions) int {
 		if err != nil {
 			code := 1
 			emitInitDone(opt.Mode, name, repo.Location, &code, err.Error())
+			codes = append(codes, 1)
 			failed++
 			continue
 		}
@@ -103,10 +106,12 @@ func Init(cfg *config.Config, opt InitOptions) int {
 		if err != nil {
 			c := 1
 			emitInitDone(opt.Mode, name, repo.Location, &c, err.Error())
+			codes = append(codes, 1)
 			failed++
 			continue
 		}
 		emitInitDone(opt.Mode, name, repo.Location, &code, "")
+		codes = append(codes, code)
 		if code != 0 {
 			if !opt.Mode.IsJSON() {
 				fmt.Fprintf(os.Stderr, "resticle: repo %s: restic exited %d\n", name, code)
@@ -127,10 +132,7 @@ func Init(cfg *config.Config, opt InitOptions) int {
 		})
 	}
 
-	if failed > 0 {
-		return 1
-	}
-	return 0
+	return CombineExit(codes...)
 }
 
 func emitInitDone(mode output.Mode, name, location string, code *int, errMsg string) {

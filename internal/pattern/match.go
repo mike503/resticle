@@ -76,6 +76,38 @@ func (m *Matcher) Excludes(path string) bool {
 	return matched
 }
 
+// Explain returns a short reason for the final include/exclude decision.
+func (m *Matcher) Explain(path string) string {
+	if m.Empty() {
+		return "include"
+	}
+	path = filepath.Clean(path)
+	if m.Excludes(path) {
+		if p := m.MatchingPattern(path); p != "" {
+			return "exclude: " + p
+		}
+		return "exclude"
+	}
+	if p := m.lastNegation(path); p != "" {
+		return "include: " + p
+	}
+	return "include"
+}
+
+func (m *Matcher) lastNegation(path string) string {
+	if m.Empty() {
+		return ""
+	}
+	strs := splitPath(filepath.Clean(path))
+	var last string
+	for _, p := range m.patterns {
+		if p.negated && matchParts(p.parts, strs) {
+			last = p.original
+		}
+	}
+	return last
+}
+
 // MatchingPattern returns the first non-negated pattern that matches path,
 // or "" if none. Useful for UI hints. Does not account for later ! cancellation
 // in the returned string; use Excludes for the final answer.

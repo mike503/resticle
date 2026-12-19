@@ -68,6 +68,19 @@ func TestNegationCannotBeatLaterParentExclude(t *testing.T) {
 	}
 }
 
+func TestExplainNegation(t *testing.T) {
+	m := NewMatcher([]string{"*.log", "!keep.log"})
+	if got := m.Explain("/tmp/a.log"); got != "exclude: *.log" {
+		t.Fatalf("a.log: %s", got)
+	}
+	if got := m.Explain("/tmp/keep.log"); got != "include: !keep.log" {
+		t.Fatalf("keep.log: %s", got)
+	}
+	if got := m.Explain("/tmp/readme"); got != "include" {
+		t.Fatalf("readme: %s", got)
+	}
+}
+
 func TestNegationWorksWithChildGlobs(t *testing.T) {
 	// Exclude children of a dir (not the dir itself), then ! carve-outs.
 	m := NewMatcher([]string{

@@ -104,12 +104,20 @@ haveCmd:
 	switch cmd {
 	case "excludes":
 		return cmdExcludes(configFlag, mode, rest)
+	case "exclude":
+		return cmdExclude(configFlag, mode, rest)
 	case "check":
 		return cmdCheck(configFlag, mode, rest)
 	case "backup":
 		return cmdBackup(configFlag, mode, rest)
 	case "init":
 		return cmdInit(configFlag, mode, rest)
+	case "unlock":
+		return cmdUnlock(configFlag, mode, rest)
+	case "snapshots":
+		return cmdSnapshots(configFlag, mode, rest)
+	case "config":
+		return cmdConfig(configFlag, mode, rest)
 	case "help":
 		printHelp()
 		return 0
@@ -312,6 +320,327 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 		return cmdErr(mode, err.Error())
 	}
 	return runCheck(mode, filePath, checkPath, resolveMarkers(configFlag))
+}
+
+func cmdExclude(configFlag string, mode output.Mode, args []string) int {
+	fileFlag := ""
+	remove := false
+	include := false
+	var paths []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(excludeHelp())
+			return 0
+		case a == "-f" || a == "--file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: -f requires a path")
+				return 1
+			}
+			i++
+			fileFlag = args[i]
+		case a == "--remove":
+			remove = true
+		case a == "--include":
+			include = true
+		case a == "--json":
+			return rejectDeprecatedOutput("--json", "json")
+		case a == "--plain":
+			return rejectDeprecatedOutput("--plain", "plain")
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
+			i++
+			mode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle exclude: unknown flag %s\n", a)
+			return 1
+		default:
+			paths = append(paths, a)
+		}
+	}
+	if remove && include {
+		return cmdErr(mode, "exclude: --remove and --include cannot be combined")
+	}
+	if len(paths) == 0 {
+		return cmdErr(mode, "exclude: path required (resticle exclude PATH)")
+	}
+
+	filePath, err := resolveExcludeFile(configFlag, fileFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	doc, err := excludefile.Open(filePath)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	if !doc.Writable {
+		return cmdErr(mode, fmt.Sprintf("%s: not writable", doc.Path))
+	}
+	lock, info, err := excludefile.TryAcquire(doc.Path)
+	if err != nil {
+		if err == excludefile.ErrLocked {
+			msg := fmt.Sprintf("exclude file is locked (%s)", excludefile.LockPath(doc.Path))
+			if info != nil && info.PID != 0 {
+				msg = fmt.Sprintf("%s pid=%d", msg, info.PID)
+			}
+			return cmdErr(mode, msg)
+		}
+		return cmdErr(mode, err.Error())
+	}
+	defer lock.Release()
+
+	type item struct {
+		Arg     string `json:"arg"`
+		Pattern string `json:"pattern,omitempty"`
+		Added   bool   `json:"added,omitempty"`
+		Removed bool   `json:"removed,omitempty"`
+		Already bool   `json:"already,omitempty"`
+		Missing bool   `json:"missing,omitempty"`
+	}
+	var items []item
+	failed := false
+	for _, arg := range paths {
+		it := item{Arg: arg}
+		if remove {
+			removed := false
+			for _, cand := range excludefile.CandidatesForRemove(arg) {
+				ok, err := doc.RemovePattern(cand)
+				if err != nil {
+					return cmdErr(mode, err.Error())
+				}
+				if ok {
+					removed = true
+					it.Pattern = cand
+				}
+			}
+			it.Removed = removed
+			it.Missing = !removed
+			if !removed {
+				failed = true
+			}
+		} else {
+			pat, err := excludefile.PatternFromCLI(arg, include)
+			if err != nil {
+				return cmdErr(mode, err.Error())
+			}
+			it.Pattern = pat
+			added, err := doc.AddPattern(pat)
+			if err != nil {
+				return cmdErr(mode, err.Error())
+			}
+			it.Added = added
+			it.Already = !added
+		}
+		items = append(items, it)
+	}
+
+	if mode.IsJSON() {
+		_ = output.Encode(map[string]any{
+			"command": "exclude",
+			"file":    doc.Path,
+			"remove":  remove,
+			"include": include,
+			"items":   items,
+		})
+		if failed {
+			return 1
+		}
+		return 0
+	}
+	if doc.Created {
+		fmt.Fprintf(os.Stderr, "created %s (mode 0600)\n", doc.Path)
+	}
+	for _, it := range items {
+		switch {
+		case it.Added:
+			fmt.Printf("added  %s\n", it.Pattern)
+		case it.Already:
+			fmt.Printf("already  %s\n", it.Pattern)
+		case it.Removed:
+			fmt.Printf("removed  %s\n", it.Pattern)
+		case it.Missing:
+			fmt.Fprintf(os.Stderr, "resticle: not in exclude file: %s\n", it.Arg)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "file: %s\n", doc.Path)
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+func cmdConfig(configFlag string, mode output.Mode, args []string) int {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(configHelp())
+			return 0
+		case a == "--json":
+			return rejectDeprecatedOutput("--json", "json")
+		case a == "--plain":
+			return rejectDeprecatedOutput("--plain", "plain")
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
+			i++
+			mode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		default:
+			fmt.Fprintf(os.Stderr, "resticle config: unexpected argument %s\n", a)
+			return 1
+		}
+	}
+	cfg, err := loadConfigRequired(configFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	if mode.IsJSON() {
+		if err := output.Encode(cfg.Redacted()); err != nil {
+			return cmdErr(mode, err.Error())
+		}
+		return 0
+	}
+	fmt.Print(cfg.FormatPlain())
+	return 0
+}
+
+func cmdUnlock(configFlag string, mode output.Mode, args []string) int {
+	repo, removeAll, mode, errCode := parseUnlockArgs(mode, args)
+	if errCode >= 0 {
+		return errCode
+	}
+	cfg, err := loadConfigRequired(configFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	var extra []string
+	if removeAll {
+		extra = append(extra, "--remove-all")
+	}
+	return resticx.RunOnRepos(cfg, "unlock", resticx.RepoCmdOptions{
+		Repo:       repo,
+		Mode:       mode,
+		ExtraArgs:  extra,
+		ResticJSON: false,
+	})
+}
+
+func cmdSnapshots(configFlag string, mode output.Mode, args []string) int {
+	repo, latest, mode, errCode := parseSnapshotsArgs(mode, args)
+	if errCode >= 0 {
+		return errCode
+	}
+	cfg, err := loadConfigRequired(configFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	var extra []string
+	if latest != "" {
+		extra = append(extra, "--latest", latest)
+	}
+	return resticx.RunOnRepos(cfg, "snapshots", resticx.RepoCmdOptions{
+		Repo:       repo,
+		Mode:       mode,
+		ExtraArgs:  extra,
+		ResticJSON: true,
+	})
+}
+
+func parseUnlockArgs(mode output.Mode, args []string) (repo string, removeAll bool, outMode output.Mode, errCode int) {
+	outMode = mode
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(unlockHelp())
+			return "", false, outMode, 0
+		case a == "--repo":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --repo requires a name")
+				return "", false, outMode, 1
+			}
+			i++
+			repo = args[i]
+		case a == "--remove-all":
+			removeAll = true
+		case a == "--json":
+			return "", false, outMode, rejectDeprecatedOutput("--json", "json")
+		case a == "--plain":
+			return "", false, outMode, rejectDeprecatedOutput("--plain", "plain")
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return "", false, outMode, 1
+			}
+			i++
+			outMode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			outMode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle unlock: unknown flag %s\n", a)
+			return "", false, outMode, 1
+		default:
+			fmt.Fprintf(os.Stderr, "resticle unlock: unexpected argument %s\n", a)
+			return "", false, outMode, 1
+		}
+	}
+	return repo, removeAll, outMode, -1
+}
+
+func parseSnapshotsArgs(mode output.Mode, args []string) (repo, latest string, outMode output.Mode, errCode int) {
+	outMode = mode
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(snapshotsHelp())
+			return "", "", outMode, 0
+		case a == "--repo":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --repo requires a name")
+				return "", "", outMode, 1
+			}
+			i++
+			repo = args[i]
+		case a == "--latest":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --latest requires a count")
+				return "", "", outMode, 1
+			}
+			i++
+			latest = args[i]
+		case a == "--json":
+			return "", "", outMode, rejectDeprecatedOutput("--json", "json")
+		case a == "--plain":
+			return "", "", outMode, rejectDeprecatedOutput("--plain", "plain")
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return "", "", outMode, 1
+			}
+			i++
+			outMode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			outMode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle snapshots: unknown flag %s\n", a)
+			return "", "", outMode, 1
+		default:
+			fmt.Fprintf(os.Stderr, "resticle snapshots: unexpected argument %s\n", a)
+			return "", "", outMode, 1
+		}
+	}
+	return repo, latest, outMode, -1
 }
 
 func cmdBackup(configFlag string, mode output.Mode, args []string) int {
@@ -569,9 +898,13 @@ Usage:
 
 Commands:
   excludes [root]     interactive exclude-file editor (ncdu-style)
+  exclude PATH        add PATH (or glob) to the exclude file
   check -c PATH       would PATH be included/excluded
+  config              print config.yml with passwords masked
   init                restic init for each configured repository
   backup              run restic backup for each repository
+  snapshots           list restic snapshots for each repository
+  unlock              remove stale restic locks
   help                show this help
 
 Global:
@@ -589,8 +922,71 @@ Environment:
 Default config path:
   %s
 
-See: resticle excludes -h | resticle check -h | resticle init -h | resticle backup -h
+See: resticle excludes -h | resticle exclude -h | resticle check -h
+     resticle config -h | resticle init -h | resticle backup -h
+     resticle snapshots -h | resticle unlock -h
 `, cfg)
+}
+
+func excludeHelp() string {
+	return `resticle exclude — add or remove exclude-file lines
+
+Usage:
+  resticle exclude PATH [PATH…]
+  resticle exclude --include PATH
+  resticle exclude --remove PATH
+
+Paths are stored as escaped absolute patterns. Bare globs (*.log) are kept.
+The file is rewritten: comments, then patterns sorted ignoring a leading !.
+--include writes a ! carve-out (it cannot reopen an excluded directory).
+
+Flags:
+  -f, --file PATH     exclude file (overrides config exclude.file)
+  --include           add a ! re-include pattern
+  --remove            drop matching lines
+  --output plain|json output format
+`
+}
+
+func configHelp() string {
+	return `resticle config — print resolved config with passwords masked
+
+Usage:
+  resticle config
+
+Flags:
+  --output plain|json output format
+`
+}
+
+func unlockHelp() string {
+	return `resticle unlock — restic unlock for configured repositories
+
+Usage:
+  resticle unlock [flags]
+
+Flags:
+  --repo NAME         only this repository
+  --remove-all        pass restic unlock --remove-all
+  --output plain|json NDJSON events or plain logs
+
+Exit: restic status (0 ok, 1 error, 10 missing repo, 11 locked, 12 bad password)
+`
+}
+
+func snapshotsHelp() string {
+	return `resticle snapshots — list snapshots for configured repositories
+
+Usage:
+  resticle snapshots [flags]
+
+Flags:
+  --repo NAME         only this repository
+  --latest N          pass restic snapshots --latest N
+  --output plain|json NDJSON events or plain logs
+
+Exit: restic status (0 ok, 1 error, 10 missing repo, 11 locked, 12 bad password)
+`
 }
 
 func excludesHelp() string {
@@ -634,6 +1030,9 @@ Flags:
   --repo NAME         only this repository
   -n, --dry-run       show what would run; do not init
   --output plain|json NDJSON events or plain logs
+
+Exit: restic status (0 ok, 1 error, 10 missing repo, 11 locked, 12 bad password).
+If several repos run, a harder failure wins over a softer one.
 `
 }
 
@@ -651,5 +1050,8 @@ Flags:
   --repo NAME         only this repository
   -n, --dry-run       pass --dry-run to restic; print loop plan
   --output plain|json NDJSON events or plain logs
+
+Exit: restic status (0 ok, 3 incomplete, 1 error, 10/11/12 repo errors).
+If several repos run, a harder failure wins over 3.
 `
 }

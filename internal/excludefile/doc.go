@@ -140,8 +140,9 @@ func IsSyncPath(line, root string) bool {
 	return strings.HasPrefix(p, root+sep)
 }
 
-// MergeSave rewrites the file: preserve non-sync lines in order; replace
-// absolute-under-root paths with generated (sorted). Keeps path+".prev".
+// MergeSave rewrites the file: drop absolute-under-root paths, append generated
+// paths, then OrderLines (comments, then patterns sorted ignoring '!').
+// Keeps path+".prev".
 func (d *Doc) MergeSave(root string, generated []string) error {
 	if d == nil {
 		return fmt.Errorf("nil document")
@@ -170,11 +171,8 @@ func (d *Doc) MergeSave(root string, generated []string) error {
 		kept = kept[:len(kept)-1]
 	}
 
-	gen := uniqueSortedClean(generated)
-	if len(kept) > 0 && len(gen) > 0 {
-		kept = append(kept, "")
-	}
-	kept = append(kept, gen...)
+	kept = append(kept, uniqueSortedClean(generated)...)
+	kept = OrderLines(kept)
 
 	body := ""
 	if len(kept) > 0 {

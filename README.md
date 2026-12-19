@@ -68,12 +68,18 @@ resticle [--config PATH] [--output plain|json] <command> …
 | Command | What |
 |---------|------|
 | `excludes [root]` | ncdu-style TUI over the exclude file |
+| `exclude PATH` | add a path or glob to the exclude file |
+| `exclude --include PATH` | add a `!` carve-out |
+| `exclude --remove PATH` | drop matching exclude-file lines |
 | `check -c PATH` | would path be included/excluded |
+| `config` | print resolved config with passwords masked |
 | `init` | `restic init` for each configured repository |
 | `init --repo NAME` | init one repository only |
 | `backup` | loop each repo → one `restic backup` with all sources |
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
+| `snapshots` | `restic snapshots` for each repository |
+| `unlock` | `restic unlock` for each repository |
 
 **Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--output` (CLI wins).
 In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
@@ -98,7 +104,23 @@ resticle excludes -f ./excludes.txt /
 ```
 
 Tri-state checkboxes; globs stay in the file; absolute paths under the root
-sync with the tree. Lock: `.<file>.tmp` (nano-style).
+sync with the tree. Lock: `.<file>.tmp` (nano-style). The status line explains
+the highlighted row (glob, marker, path exclude, or `!` carve-out). On save the
+file is rewritten as comments, then patterns sorted alphabetically while
+ignoring a leading `!`. A carve-out stays next to the path it re-includes, so
+a later, more specific exclude can still drop children of a reopened directory.
+
+### Exclude (CLI)
+
+```bash
+resticle exclude /home/user/Downloads
+resticle exclude '*.log'
+resticle exclude --include /home/user/keep.log
+resticle exclude --remove /home/user/Downloads
+```
+
+Paths become escaped absolute patterns. Bare globs are stored as written.
+CLI edits take the same lock as the TUI and refuse to run if it is held.
 
 ### Check
 
@@ -131,6 +153,21 @@ resticle backup --dry-run
 ```
 
 Per repository: one restic invocation with **all** `sources` (one snapshot).
+
+Backup, init, snapshots, and unlock pass through restic’s exit code. Across
+repositories, `3` (incomplete backup) is kept unless a harder failure occurs.
+
+### Config / snapshots / unlock
+
+```bash
+resticle config
+resticle snapshots --repo local --latest 5
+resticle unlock
+resticle unlock --remove-all
+```
+
+`config` never prints passwords (`***`). Repo location and `password_file`
+paths are shown.
 
 ## Build
 

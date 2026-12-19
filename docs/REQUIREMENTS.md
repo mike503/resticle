@@ -48,6 +48,6 @@ and macOS arm64 must compile. TUI: bubbletea (chosen). restic on PATH or
 **Storage decision:** `config.yml` + flat exclude file. No SQLite for intent.
 Globs preserved; absolute paths under the explored root sync with checkboxes.
 
-**CLI verbs:** `excludes`, `check`, `backup` (repo loop, env secrets, `--dry-run`).
+**CLI verbs:** `excludes`, `exclude`, `check`, `config`, `init`, `backup`, `snapshots`, `unlock` (repo loop, env secrets, `--dry-run` where it applies).
 
 See repo README for verify-list and current CLI.
