@@ -31,6 +31,7 @@ uses `git describe`; override with `make dist-all VERSION=0.2.0`.
 Default: `~/.config/resticle/config.yml` (or `$RESTICLE_CONFIG`).
 
 See [`config.example.yml`](config.example.yml). Keep it `0600` if it holds passwords.
+Usage recipes: [`docs/EXAMPLES.md`](docs/EXAMPLES.md).
 
 ```yaml
 # Defaults (omit unless overriding):

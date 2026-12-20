@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- [`docs/EXAMPLES.md`](docs/EXAMPLES.md) with common setup, backup, exclude,
+  check, and scripting recipes.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
