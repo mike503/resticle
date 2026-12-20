@@ -17,7 +17,7 @@ import (
 )
 
 // Version is overridden at link time via -ldflags.
-var Version = "0.1.0-dev"
+var Version = "0.2.0-dev"
 
 // VerifiedRestic is the restic build this tool was last checked against.
 const VerifiedRestic = "0.20.0"

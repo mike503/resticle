@@ -15,15 +15,15 @@ make build
 - **`main`** = trunk. Every push runs CI; snapshot binaries upload as Actions
   artifacts (14-day retention), not as a GitHub Release.
 - **`vX.Y.Z` tags** = the only GitHub Releases. Cut when you want something
-  installable: `git tag v0.1.0 && git push origin v0.1.0`.
+  installable: `git tag v0.2.0 && git push origin v0.2.0`.
 - Skip long-lived `release/v*` branches until you need to patch an old major
   while trunk has moved on.
 
 Artifact names match other mike503 Go tools:
-`resticle-<ver>-<os>-<arch>[.exe]` (e.g. `resticle-0.1.0-linux-amd64`).
+`resticle-<ver>-<os>-<arch>[.exe]` (e.g. `resticle-0.2.0-linux-amd64`).
 
 Version is injected at link time (`-X main.Version=…`). Locally `make build`
-uses `git describe`; override with `make dist-all VERSION=0.1.0`.
+uses `git describe`; override with `make dist-all VERSION=0.2.0`.
 
 ## Config
 
