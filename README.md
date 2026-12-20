@@ -18,6 +18,7 @@ make build
   installable: `git tag v0.2.0 && git push origin v0.2.0`.
 - Skip long-lived `release/v*` branches until you need to patch an old major
   while trunk has moved on.
+- User-facing changes are recorded in [`CHANGELOG.md`](CHANGELOG.md).
 
 Artifact names match other mike503 Go tools:
 `resticle-<ver>-<os>-<arch>[.exe]` (e.g. `resticle-0.2.0-linux-amd64`).
