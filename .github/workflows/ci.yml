@@ -25,7 +25,9 @@ jobs:
       - name: Format
         run: test -z "$(gofmt -l .)"
 
-      - run: go vet ./...
+      - uses: ./.github/actions/test-tools
+
+      - run: make vet
 
       - run: go test ./...
 
@@ -34,6 +36,20 @@ jobs:
 
       - name: Smoke build
         run: make smoke
+
+      - name: Scenario tests
+        env:
+          RESTICLE_REQUIRE_ALL: "1"
+        run: make report
+
+      - name: Upload test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: dist/resticle-test-report.html
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Snapshot binaries on main (Actions artifacts only — not a GitHub Release).
   dist:
@@ -56,6 +72,17 @@ jobs:
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: make dist-all VERSION="$VERSION"
+
+      - uses: ./.github/actions/test-tools
+
+      # Against the binary that is about to be uploaded.
+      - name: Scenario tests and report
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          RESTICLE_REQUIRE_ALL: "1"
+        run: |
+          make report BIN_UNDER_TEST="dist/resticle-$VERSION-linux-amd64" \
+            REPORT="dist/resticle-$VERSION-test-report.html"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -72,7 +72,7 @@ func (l *Lock) Release() {
 }
 
 // ErrLocked means another resticle (or a crashed one) holds the lock.
-var ErrLocked = fmt.Errorf("exclude file is locked")
+var ErrLocked = fmt.Errorf("file is locked")
 
 func readLockInfo(lp string) *LockInfo {
 	info := &LockInfo{Path: lp}

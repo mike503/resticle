@@ -15,10 +15,18 @@ const (
 	appDirName  = "resticle"
 	defaultName = "config.yml"
 	defaultExcl = "excludes.txt"
+	defaultIncl = "includes.txt"
+
+	// ModeExclude backs up sources minus the exclude file (default).
+	ModeExclude = "exclude"
+	// ModeInclude backs up what the include file lists, minus the exclude file.
+	ModeInclude = "include"
 )
 
 // Config is the on-disk resticle config.yml.
 type Config struct {
+	Mode         string                `yaml:"mode"` // "exclude" (default) or "include"
+	Include      Include               `yaml:"include"`
 	Exclude      Exclude               `yaml:"exclude"`
 	Hostname     string                `yaml:"hostname"`
 	Output       string                `yaml:"output"` // "plain" (default) or "json"
@@ -30,6 +38,17 @@ type Config struct {
 	// Resolved after load (not from yaml).
 	Path string `yaml:"-"` // absolute path to config.yml
 	Dir  string `yaml:"-"` // directory containing config.yml
+}
+
+// Include configures include mode.
+type Include struct {
+	// File is the restic --files-from path (default: includes.txt next to config).
+	File string `yaml:"file"`
+}
+
+// IncludeMode reports whether the include file drives the backup.
+func (c *Config) IncludeMode() bool {
+	return c != nil && c.Mode == ModeInclude
 }
 
 // Exclude holds shared exclude-file + marker settings for backup / excludes / check.
@@ -104,6 +123,27 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) resolve() error {
+	switch c.Mode {
+	case "":
+		c.Mode = ModeExclude
+	case ModeExclude, ModeInclude:
+	default:
+		return fmt.Errorf("mode: want %q or %q, got %q", ModeInclude, ModeExclude, c.Mode)
+	}
+	if c.Mode == ModeInclude && len(c.Sources) > 0 {
+		return fmt.Errorf("sources cannot be set with mode: include (list them in the include file)")
+	}
+	if c.Mode == ModeExclude && c.Include.File != "" {
+		return fmt.Errorf("include is set but mode is not %q", ModeInclude)
+	}
+	if c.Include.File == "" {
+		c.Include.File = defaultIncl
+	}
+	if !filepath.IsAbs(c.Include.File) {
+		c.Include.File = filepath.Join(c.Dir, c.Include.File)
+	}
+	c.Include.File = filepath.Clean(c.Include.File)
+
 	if c.Exclude.File == "" {
 		c.Exclude.File = defaultExcl
 	}

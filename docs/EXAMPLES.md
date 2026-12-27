@@ -213,3 +213,19 @@ keep the exit code (`0` ok, `3` incomplete, `10`/`11`/`12` repo errors):
 set -eu
 /usr/local/bin/resticle backup
 ```
+
+## Back up only a few files from each app (include mode)
+
+In `config.yml`, set `mode: include` and remove `sources`. Then pick what to
+keep:
+
+```bash
+resticle includes /mnt/cache/appdata                 # tick files and folders
+resticle include /boot                               # or add from the CLI
+resticle include '/mnt/cache/appdata/*/docker.txt'   # quote wildcards
+resticle check -c /mnt/cache/appdata/plex/docker.txt
+resticle backup --dry-run
+```
+
+If you were passing `--files-from` through `backup.extra_args`, move those lines
+into `includes.txt`, add your old `sources` to it, and remove both settings.

@@ -47,7 +47,7 @@ func cliBody(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pattern.EscapePath(filepath.Clean(abs)), nil
+	return strings.ReplaceAll(pattern.EscapeLine(filepath.Clean(abs)), "$", "$$"), nil
 }
 
 // CandidatesForRemove returns exact lines that --remove should drop for arg.

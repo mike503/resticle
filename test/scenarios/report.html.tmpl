@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>resticle test report</title>
+<style>
+:root { --bg:#12141a; --side:#151821; --text:#e8eaef; --muted:#9aa3b2; --line:#2a3040; --pass:#3ecf8e; --fail:#ff5d5d; --skip:#e0b567; --accent:#7eb8ff; }
+@media (prefers-color-scheme: light) { :root { --bg:#fff; --side:#f4f6fa; --text:#1b2030; --muted:#5d6678; --line:#dde2ec; --pass:#107a4d; --fail:#c22929; --skip:#8a6410; --accent:#1f5fbf; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; height:100vh; display:flex; flex-direction:column; }
+header.top { padding:.9rem 1.25rem; border-bottom:1px solid var(--line); display:flex; gap:1.25rem; flex-wrap:wrap; align-items:baseline; }
+header.top h1 { margin:0; font-size:1.15rem; }
+.meta { color:var(--muted); font-size:.85rem; }
+.pass { color:var(--pass); } .fail { color:var(--fail); } .skip { color:var(--skip); }
+.layout { display:grid; grid-template-columns:minmax(260px,340px) 1fr; flex:1; min-height:0; }
+nav { overflow:auto; background:var(--side); border-right:1px solid var(--line); padding:.6rem; }
+nav input { width:100%; padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; }
+nav h4 { margin:1rem .4rem .35rem; font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.item[hidden] { display:none !important; }
+.item { display:grid; grid-template-columns:10px 2.3rem 1fr; gap:.5rem; align-items:baseline; width:100%; text-align:left; border:0; background:none; color:var(--text); font:inherit; font-size:.85rem; padding:.4rem .5rem; border-radius:6px; cursor:pointer; }
+.item:hover, .item.active { background:var(--line); }
+.item i { width:8px; height:8px; border-radius:50%; background:currentColor; }
+.item small { color:var(--muted); }
+main { overflow:auto; padding:1.25rem 1.75rem 3rem; min-width:0; }
+section { max-width:110ch; }
+h2 { margin:.2rem 0 .6rem; font-size:1.35rem; }
+h3 { margin:1.6rem 0 .5rem; font-size:.78rem; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+p { line-height:1.55; max-width:72ch; }
+.tag { border:1px solid var(--line); border-radius:999px; padding:.1rem .6rem; font-size:.75rem; margin-right:.4rem; }
+pre { background:#0d0f14; color:#e8eaef; border:1px solid var(--line); border-radius:8px; padding:.75rem .9rem; overflow:auto; font:.8rem/1.4 ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace; margin:.3rem 0 1rem; }
+.label { font:.82rem ui-monospace,Menlo,Consolas,monospace; color:var(--accent); overflow-wrap:anywhere; }
+table { border-collapse:collapse; width:100%; font-size:.88rem; }
+td, th { border-bottom:1px solid var(--line); padding:.45rem .6rem; text-align:left; vertical-align:top; }
+td.seen { white-space:pre-wrap; color:var(--muted); overflow-wrap:anywhere; }
+@media (max-width:800px) { .layout { grid-template-columns:1fr; } nav { max-height:40vh; border-right:0; border-bottom:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>resticle test report</h1>
+  <span class="pass">{{.Passed}} passed</span>
+  <span class="fail">{{.Failed}} failed</span>
+  <span class="skip">{{.Skipped}} skipped</span>
+  <span class="meta">{{.Version}} · {{.Restic}} · {{.Platform}} · commit {{.Commit}} · {{.Generated}}</span>
+</header>
+<div class="layout">
+<nav>
+  <input id="filter" type="search" placeholder="Filter scenarios" aria-label="Filter scenarios">
+  <h4>Report</h4>
+  <button class="item" data-id="overview"><i></i><small></small><span>Overview</span></button>
+  {{range .Groups}}<h4>{{.Name}}</h4>
+  {{range .Results}}<button class="item" data-id="s{{.ID}}"><i class="{{.Status}}"></i><small>{{.ID}}</small><span>{{.Title}}</span></button>
+  {{end}}{{end}}
+</nav>
+<main>
+<section id="overview">
+  <h2>Overview</h2>
+  <p>Each scenario sets up real files in a throwaway folder, runs the resticle binary against a real restic repository, and checks the result. The commands, files, screens and checks shown are recorded from that run. <b>Happy path</b> scenarios show a feature working; <b>failure path</b> scenarios show resticle refusing or reporting a problem.</p>
+  <p>Only the platform named above was exercised. Other release binaries are built from the same source but not run here, and the container image is not tested.</p>
+  <table>
+    <tr><th>#</th><th>Area</th><th>Scenario</th><th>Path</th><th>Result</th></tr>
+    {{range .Groups}}{{range .Results}}<tr><td>{{.ID}}</td><td>{{.Group}}</td><td><a class="label" href="#s{{.ID}}">{{.Title}}</a></td><td>{{if .Failure}}failure{{else}}happy{{end}}</td><td class="{{.Status}}">{{.Status}}</td></tr>
+    {{end}}{{end}}
+  </table>
+</section>
+{{range .Groups}}{{range .Results}}
+<section id="s{{.ID}}" hidden>
+  <span class="tag {{.Status}}">{{.Status}}</span><span class="tag">{{if .Failure}}failure path{{else}}happy path{{end}}</span><span class="meta">{{.Group}} · {{.ID}} · {{ms .Duration}}</span>
+  <h2>{{.Title}}</h2>
+  <h3>What happens</h3><p>{{.What}}</p>
+  <h3>Why it matters</h3><p>{{.Why}}</p>
+  {{with .Note}}<h3>Note</h3><pre>{{.}}</pre>{{end}}
+  <h3>Result and checks</h3>
+  <table><tr><th></th><th>Expected</th><th>Observed</th></tr>
+  {{range .Checks}}<tr><td class="{{if .OK}}pass{{else}}fail{{end}}">{{if .OK}}✓{{else}}✗{{end}}</td><td>{{.Expect}}</td><td class="seen">{{.Observed}}</td></tr>{{end}}
+  </table>
+  <h3>Example and proof</h3>
+  {{range .Steps}}
+    {{if eq .Kind "command"}}<div class="label">$ {{.Label}}</div><pre>{{.Body}}
+[exit {{.Exit}}]</pre>
+    {{else if eq .Kind "session"}}<div class="label">$ {{.Label}}</div><p class="meta">Interactive session; its screens follow.</p>
+    {{else if eq .Kind "file"}}<div class="label">file: {{.Label}}</div><pre>{{.Body}}</pre>
+    {{else}}<div class="label">screen: {{.Label}}</div><pre>{{.Body}}</pre>{{end}}
+  {{end}}
+</section>
+{{end}}{{end}}
+</main>
+</div>
+<script>
+const items = [...document.querySelectorAll(".item")], sections = [...document.querySelectorAll("section")];
+function show() {
+  const want = location.hash.slice(1);
+  const id = sections.some(s => s.id === want) ? want : "overview";
+  sections.forEach(s => s.hidden = s.id !== id);
+  items.forEach(b => b.classList.toggle("active", b.dataset.id === id));
+  // After the browser's own jump to the anchor.
+  requestAnimationFrame(() => document.querySelector("main").scrollTop = 0);
+}
+items.forEach(b => b.addEventListener("click", () => location.hash = b.dataset.id));
+addEventListener("hashchange", show);
+document.getElementById("filter").addEventListener("input", e => {
+  const q = e.target.value.toLowerCase();
+  items.forEach(b => b.hidden = !(b.textContent + " " + document.getElementById(b.dataset.id).textContent).toLowerCase().includes(q));
+});
+show();
+</script>
+</body>
+</html>

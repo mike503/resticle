@@ -10,14 +10,16 @@ import (
 
 	"github.com/mike503/resticle/internal/config"
 	"github.com/mike503/resticle/internal/excludefile"
+	"github.com/mike503/resticle/internal/includefile"
 	"github.com/mike503/resticle/internal/output"
 	"github.com/mike503/resticle/internal/pattern"
 	"github.com/mike503/resticle/internal/resticx"
+	"github.com/mike503/resticle/internal/selection"
 	"github.com/mike503/resticle/internal/tui"
 )
 
 // Version is overridden at link time via -ldflags.
-var Version = "0.2.0-dev"
+var Version = "0.3.0-dev"
 
 // VerifiedRestic is the restic build this tool was last checked against.
 const VerifiedRestic = "0.20.0"
@@ -106,6 +108,10 @@ haveCmd:
 		return cmdExcludes(configFlag, mode, rest)
 	case "exclude":
 		return cmdExclude(configFlag, mode, rest)
+	case "includes":
+		return cmdIncludes(configFlag, mode, rest)
+	case "include":
+		return cmdInclude(configFlag, mode, rest)
 	case "check":
 		return cmdCheck(configFlag, mode, rest)
 	case "backup":
@@ -171,13 +177,27 @@ func printVersion(mode output.Mode) int {
 }
 
 func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
+	return cmdTree("excludes", configFlag, mode, args)
+}
+
+func cmdIncludes(configFlag string, mode output.Mode, args []string) int {
+	return cmdTree("includes", configFlag, mode, args)
+}
+
+// cmdTree runs the tree TUI as the exclude editor or the include editor.
+func cmdTree(name, configFlag string, mode output.Mode, args []string) int {
+	includes := name == "includes"
 	root := "."
 	fileFlag := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-h" || a == "--help":
-			fmt.Print(excludesHelp())
+			if includes {
+				fmt.Print(includesHelp())
+			} else {
+				fmt.Print(excludesHelp())
+			}
 			return 0
 		case a == "-f" || a == "--file":
 			if i+1 >= len(args) {
@@ -200,7 +220,7 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 		case strings.HasPrefix(a, "--output="):
 			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
 		case len(a) > 0 && a[0] == '-':
-			fmt.Fprintf(os.Stderr, "resticle excludes: unknown flag %s\n", a)
+			fmt.Fprintf(os.Stderr, "resticle %s: unknown flag %s\n", name, a)
 			return 1
 		default:
 			root = a
@@ -211,56 +231,254 @@ func cmdExcludes(configFlag string, mode output.Mode, args []string) int {
 	if err != nil {
 		return cmdErr(mode, err.Error())
 	}
-
-	filePath, err := resolveExcludeFile(configFlag, fileFlag)
+	cfg, err := loadConfigOptional(configFlag)
 	if err != nil {
 		return cmdErr(mode, err.Error())
 	}
 
-	doc, err := excludefile.Open(filePath)
+	excludeFlag := fileFlag
+	if includes {
+		excludeFlag = "" // -f names the include file here
+	}
+	excludePath, err := resolveExcludeFile(configFlag, excludeFlag)
 	if err != nil {
 		return cmdErr(mode, err.Error())
 	}
-	if doc.Created && !mode.IsJSON() {
-		fmt.Fprintf(os.Stderr, "created %s (mode 0600)\n", doc.Path)
+	excludes, err := excludefile.Open(excludePath)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	if excludes.Created && !mode.IsJSON() {
+		fmt.Fprintf(os.Stderr, "created %s (mode 0600)\n", excludes.Path)
+	}
+	edited := []string{excludes.Path}
+	writable := excludes.Writable
+
+	if !includes && cfg.IncludeMode() {
+		fmt.Fprintln(os.Stderr, "resticle: warning: mode is include; [x] here only means not excluded (see resticle includes)")
 	}
 
-	readOnly := !doc.Writable
+	var includeDoc *includefile.Doc
+	if includes {
+		path, err := resolveIncludeFile(cfg, fileFlag)
+		if err != nil {
+			return cmdErr(mode, err.Error())
+		}
+		includeDoc, err = includefile.Open(path)
+		if err != nil {
+			return cmdErr(mode, err.Error())
+		}
+		if includeDoc.Created && !mode.IsJSON() {
+			fmt.Fprintf(os.Stderr, "created %s (mode 0600)\n", includeDoc.Path)
+		}
+		warnIncludeUnused(cfg)
+		edited = append(edited, includeDoc.Path)
+		writable = writable && includeDoc.Writable
+	}
+
+	readOnly := !writable
 	if readOnly && !mode.IsJSON() {
-		fmt.Fprintf(os.Stderr, "browsing in read-only mode (%s not writable)\n", doc.Path)
+		fmt.Fprintf(os.Stderr, "browsing in read-only mode (%s not writable)\n", strings.Join(edited, " or "))
 	}
-	lock, readOnly := acquireLock(doc, readOnly)
+	var locks []*excludefile.Lock
+	for _, path := range edited {
+		var lock *excludefile.Lock
+		lock, readOnly = acquireLock(path, readOnly)
+		locks = append(locks, lock)
+	}
 
-	res, err := tui.Run(tui.Config{
+	tc := tui.Config{
 		RootPath: absRoot,
-		Doc:      doc,
+		Excludes: excludes,
+		Includes: includeDoc,
 		ReadOnly: readOnly,
-		Lock:     lock,
+		Locks:    locks,
 		Markers:  resolveMarkers(configFlag),
-	})
+	}
+	if cfg != nil {
+		tc.Sources = cfg.Sources
+		tc.ExtraArgs = cfg.Backup.ExtraArgs
+	}
+	res, err := tui.Run(tc)
 	if err != nil {
 		return cmdErr(mode, err.Error())
 	}
 
 	if mode.IsJSON() {
+		wrote := strings.Join(res.WroteTo, ",")
+		meta := map[string]any{
+			"exclude_file": excludes.Path,
+			"created":      excludes.Created,
+		}
+		if includeDoc != nil {
+			meta["include_file"] = includeDoc.Path
+			meta["created"] = includeDoc.Created
+		}
 		_ = output.Encode(map[string]any{
-			"command":   "excludes",
+			"command":   name,
 			"root":      absRoot,
 			"saved":     res.Saved,
 			"aborted":   res.Aborted,
-			"wrote_to":  res.WroteTo,
+			"wrote_to":  wrote,
 			"read_only": readOnly,
-			"meta": map[string]any{
-				"exclude_file": doc.Path,
-				"created":      doc.Created,
-			},
+			"meta":      meta,
 		})
 		return 0
 	}
-	if res.Saved {
-		fmt.Fprintf(os.Stderr, "wrote %s\n", res.WroteTo)
+	for _, path := range res.WroteTo {
+		fmt.Fprintf(os.Stderr, "wrote %s\n", path)
 	}
 	return 0
+}
+
+func resolveIncludeFile(cfg *config.Config, fileFlag string) (string, error) {
+	if fileFlag != "" {
+		return filepath.Abs(fileFlag)
+	}
+	if cfg != nil {
+		return cfg.Include.File, nil
+	}
+	path, err := config.DefaultPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), "includes.txt"), nil
+}
+
+func warnIncludeUnused(cfg *config.Config) {
+	if !cfg.IncludeMode() {
+		fmt.Fprintln(os.Stderr, "resticle: warning: backup ignores the include file until config.yml sets mode: include")
+	}
+}
+
+func cmdInclude(configFlag string, mode output.Mode, args []string) int {
+	fileFlag := ""
+	remove := false
+	var paths []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(includeHelp())
+			return 0
+		case a == "-f" || a == "--file":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: -f requires a path")
+				return 1
+			}
+			i++
+			fileFlag = args[i]
+		case a == "--remove":
+			remove = true
+		case a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "resticle: --output requires plain|json")
+				return 1
+			}
+			i++
+			mode = output.Resolve(args[i], "")
+		case strings.HasPrefix(a, "--output="):
+			mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(os.Stderr, "resticle include: unknown flag %s\n", a)
+			return 1
+		default:
+			paths = append(paths, a)
+		}
+	}
+	if len(paths) == 0 {
+		return cmdErr(mode, "include: path required (resticle include PATH)")
+	}
+	cfg, err := loadConfigOptional(configFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	path, err := resolveIncludeFile(cfg, fileFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	doc, err := includefile.Open(path)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	lock, _, err := excludefile.TryAcquire(doc.Path)
+	if err != nil {
+		return cmdErr(mode, fmt.Sprintf("%s: %v", excludefile.LockPath(doc.Path), err))
+	}
+	defer lock.Release()
+	// Reload under the lock.
+	if doc, err = includefile.Load(doc.Path); err != nil {
+		return cmdErr(mode, err.Error())
+	}
+
+	type item struct {
+		Arg     string `json:"arg"`
+		Pattern string `json:"pattern,omitempty"`
+		Added   bool   `json:"added,omitempty"`
+		Removed bool   `json:"removed,omitempty"`
+		Already bool   `json:"already,omitempty"`
+		Missing bool   `json:"missing,omitempty"`
+	}
+	var items []item
+	failed := false
+	for _, arg := range paths {
+		line, err := includefile.LineFromCLI(arg)
+		if err != nil {
+			return cmdErr(mode, err.Error())
+		}
+		it := item{Arg: arg, Pattern: line}
+		if remove {
+			// The argument may also be a line exactly as written in the file.
+			for _, cand := range []string{line, strings.TrimSpace(arg)} {
+				ok, err := doc.Remove(cand)
+				if err != nil {
+					return cmdErr(mode, err.Error())
+				}
+				if ok {
+					it.Removed, it.Pattern = true, cand
+					break
+				}
+			}
+			it.Missing = !it.Removed
+			failed = failed || it.Missing
+		} else {
+			added, err := doc.Add(line)
+			if err != nil {
+				return cmdErr(mode, err.Error())
+			}
+			it.Added, it.Already = added, !added
+		}
+		items = append(items, it)
+	}
+
+	code := 0
+	if failed {
+		code = 1
+	}
+	if mode.IsJSON() {
+		_ = output.Encode(map[string]any{
+			"command": "include",
+			"file":    doc.Path,
+			"remove":  remove,
+			"items":   items,
+		})
+		return code
+	}
+	warnIncludeUnused(cfg)
+	for _, it := range items {
+		switch {
+		case it.Added:
+			fmt.Printf("added  %s\n", it.Pattern)
+		case it.Already:
+			fmt.Printf("already  %s\n", it.Pattern)
+		case it.Removed:
+			fmt.Printf("removed  %s\n", it.Pattern)
+		case it.Missing:
+			fmt.Fprintf(os.Stderr, "resticle: not in include file: %s\n", it.Arg)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "file: %s\n", doc.Path)
+	return code
 }
 
 func cmdCheck(configFlag string, mode output.Mode, args []string) int {
@@ -318,6 +536,13 @@ func cmdCheck(configFlag string, mode output.Mode, args []string) int {
 	filePath, err := resolveExcludeFile(configFlag, fileFlag)
 	if err != nil {
 		return cmdErr(mode, err.Error())
+	}
+	cfg, err := loadConfigOptional(configFlag)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	if cfg.IncludeMode() {
+		return runIncludeCheck(mode, cfg, filePath, checkPath)
 	}
 	return runCheck(mode, filePath, checkPath, resolveMarkers(configFlag))
 }
@@ -749,6 +974,7 @@ func resolveMarkers(configFlag string) *pattern.Markers {
 }
 
 type checkMetaJSON struct {
+	IncludeFile  string `json:"include_file,omitempty"`
 	ExcludeFile  string `json:"exclude_file"`
 	PatternCount int    `json:"pattern_count"`
 	FileExists   bool   `json:"exclude_file_exists"`
@@ -759,6 +985,7 @@ type checkJSON struct {
 	Result  string        `json:"result"`
 	HitPath string        `json:"hit_path,omitempty"`
 	Pattern string        `json:"pattern,omitempty"`
+	Reason  string        `json:"reason,omitempty"`
 	Meta    checkMetaJSON `json:"meta"`
 }
 
@@ -806,6 +1033,44 @@ func runCheck(mode output.Mode, excludeFile, target string, markers *pattern.Mar
 	return writeCheck(mode, out, 0)
 }
 
+func runIncludeCheck(mode output.Mode, cfg *config.Config, excludeFile, target string) int {
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	includes, err := includefile.Load(cfg.Include.File)
+	if err != nil {
+		return cmdErr(mode, err.Error())
+	}
+	excludes, err := excludefile.OpenRead(excludeFile)
+	if err != nil && !os.IsNotExist(err) {
+		return cmdErr(mode, err.Error())
+	}
+	sel := selection.New(selection.Options{
+		Root:      string(filepath.Separator),
+		Excludes:  excludes,
+		Includes:  includes,
+		Markers:   resolveMarkers(cfg.Path),
+		ExtraArgs: cfg.Backup.ExtraArgs,
+	})
+	out := checkJSON{
+		Path:   abs,
+		Result: "include",
+		Reason: sel.Explain(abs),
+		Meta: checkMetaJSON{
+			IncludeFile:  includes.Path,
+			ExcludeFile:  excludeFile,
+			PatternCount: len(excludes.Patterns()),
+			FileExists:   excludes != nil,
+		},
+	}
+	code := 0
+	if !sel.Included(abs) {
+		out.Result, code = "exclude", 2
+	}
+	return writeCheck(mode, out, code)
+}
+
 func writeCheck(mode output.Mode, out checkJSON, code int) int {
 	if mode.IsJSON() {
 		if err := output.Encode(out); err != nil {
@@ -820,6 +1085,10 @@ func writeCheck(mode output.Mode, out checkJSON, code int) int {
 	}
 	if out.Pattern != "" {
 		fmt.Printf("  pattern: %s\n", out.Pattern)
+	}
+	if out.Reason != "" {
+		fmt.Printf("  reason: %s\n", out.Reason)
+		fmt.Fprintf(os.Stderr, "include file: %s\n", out.Meta.IncludeFile)
 	}
 	fmt.Fprintf(os.Stderr, "file: %s (%d patterns)\n", out.Meta.ExcludeFile, out.Meta.PatternCount)
 	return code
@@ -837,11 +1106,11 @@ func cmdErr(mode output.Mode, msg string) int {
 	return 1
 }
 
-func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) {
+func acquireLock(path string, readOnly bool) (*excludefile.Lock, bool) {
 	if readOnly {
 		return nil, true
 	}
-	lock, info, err := excludefile.TryAcquire(doc.Path)
+	lock, info, err := excludefile.TryAcquire(path)
 	if err == nil {
 		return lock, false
 	}
@@ -853,7 +1122,7 @@ func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) 
 		fmt.Fprintln(os.Stderr, "browsing in read-only mode (lock not broken)")
 		return nil, true
 	}
-	lock, err = excludefile.Break(doc.Path)
+	lock, err = excludefile.Break(path)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resticle: break lock: %v\n", err)
 		fmt.Fprintln(os.Stderr, "browsing in read-only mode")
@@ -863,7 +1132,7 @@ func acquireLock(doc *excludefile.Doc, readOnly bool) (*excludefile.Lock, bool) 
 }
 
 func offerBreakLock(info *excludefile.LockInfo) bool {
-	fmt.Fprintln(os.Stderr, "Exclude file is locked by another resticle (or a crashed session).")
+	fmt.Fprintln(os.Stderr, "File is locked by another resticle (or a crashed session).")
 	if info != nil {
 		fmt.Fprintf(os.Stderr, "  lock: %s\n", info.Path)
 		if info.PID != 0 {
@@ -891,7 +1160,7 @@ func offerBreakLock(info *excludefile.LockInfo) bool {
 
 func printHelp() {
 	cfg, _ := config.DefaultPath()
-	fmt.Fprintf(os.Stdout, `resticle — thin restic front-end (excludes TUI + backup wrapper)
+	fmt.Fprintf(os.Stdout, `resticle — thin restic front-end (include/exclude TUI + backup wrapper)
 
 Usage:
   resticle [global flags] <command> [args]
@@ -899,6 +1168,8 @@ Usage:
 Commands:
   excludes [root]     interactive exclude-file editor (ncdu-style)
   exclude PATH        add PATH (or glob) to the exclude file
+  includes [root]     interactive include-file editor (mode: include)
+  include PATH        add PATH (or wildcard) to the include file
   check -c PATH       would PATH be included/excluded
   config              print config.yml with passwords masked
   init                restic init for each configured repository
@@ -923,6 +1194,7 @@ Default config path:
   %s
 
 See: resticle excludes -h | resticle exclude -h | resticle check -h
+     resticle includes -h | resticle include -h
      resticle config -h | resticle init -h | resticle backup -h
      resticle snapshots -h | resticle unlock -h
 `, cfg)
@@ -943,6 +1215,39 @@ The file is rewritten: comments, then patterns sorted ignoring a leading !.
 Flags:
   -f, --file PATH     exclude file (overrides config exclude.file)
   --include           add a ! re-include pattern
+  --remove            drop matching lines
+  --output plain|json output format
+`
+}
+
+func includesHelp() string {
+	return `resticle includes — TUI over the include file (mode: include)
+
+Usage:
+  resticle includes [flags] [root]
+
+Nothing is selected until you tick it. Unticking something inside a ticked
+folder adds a line to the exclude file, so new files there are still backed up.
+
+Flags:
+  -f, --file PATH     include file (overrides config include.file)
+  --output plain|json post-TUI result format
+`
+}
+
+func includeHelp() string {
+	return `resticle include — add or remove include-file lines
+
+Usage:
+  resticle include PATH [PATH…]
+  resticle include --remove PATH
+
+Paths are stored as escaped absolute lines; quoted wildcards are kept as
+wildcards. Wildcards do not cross /. New lines go at the end of the file.
+A listed file is backed up even if an exclude pattern matches it.
+
+Flags:
+  -f, --file PATH     include file (overrides config include.file)
   --remove            drop matching lines
   --output plain|json output format
 `
@@ -1043,7 +1348,7 @@ Usage:
   resticle backup [flags]
 
 Loops each repository (or --repo NAME) and runs one restic backup with
-all sources. Repo location/password are passed via environment variables
+all sources, or with the include file when mode is include. Repo location/password are passed via environment variables
 (not argv).
 
 Flags:

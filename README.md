@@ -1,6 +1,6 @@
 # resticle
 
-Thin restic front-end: **config.yml** + exclude-file TUI + a few verbs
+Thin restic front-end: **config.yml** + include/exclude TUI + a few verbs
 (borgmatic-shaped, not a full backup suite).
 
 ## Install
@@ -65,6 +65,61 @@ backup:
     - --one-file-system
 ```
 
+## Include or exclude mode
+
+`mode:` in config.yml picks what drives the backup.
+
+| | `mode: exclude` (default) | `mode: include` |
+|---|---|---|
+| Backs up | `sources`, minus the exclude file | what the include file lists, minus the exclude file |
+| New files and folders | backed up automatically | skipped unless a line or ticked folder covers them |
+| The risk | backing up things you did not want | forgetting to add something |
+
+**Use exclude mode** when you want set-it-and-forget-it: the directories are not
+full of logs, caches, churn and other cruft, so you do not have to keep
+revisiting exclusion rules.
+
+**Use include mode** when you know what you want and the rest is noise, such as
+a container `appdata` tree where each app has a few files worth keeping. Review
+it when you add something new: nothing will tell you it is missing.
+
+```yaml
+mode: include
+include:
+  file: includes.txt   # default, next to config.yml
+```
+
+`sources` cannot be set in include mode, and `include:` cannot be set without
+`mode: include`.
+
+### Include file
+
+restic's `--files-from` format: one absolute path or wildcard per line, plus `#`
+comments.
+
+```
+# appdata
+/mnt/cache/appdata/*/docker.txt
+/mnt/cache/appdata/radarr/radarr.db*
+/mnt/cache/appdata/mariadb/databases
+```
+
+- Wildcards do not cross `/`, and `**` does not recurse.
+- No `!` lines and no `$VARIABLE` expansion.
+- A literal `* ? [ ] \` in a filename is escaped with a backslash, and a trailing
+  space is written `[ ]`. The tree and `resticle include` do this for you.
+- A line that matches nothing is reported by restic and skipped; the backup
+  still exits 0.
+
+**Excludes do not apply to a listed item itself.** Exclude patterns, `.nobackup`
+and cache markers filter what restic finds *inside* a listed folder. A file that
+is listed or matched by a wildcard is backed up even if an exclude matches it,
+and markers above a listed path are ignored.
+
+Include mode runs restic with `--group-by=host`, because a wildcard matching a
+new file changes the path set and restic would otherwise lose the parent
+snapshot. If you run `restic forget` yourself, pass `--group-by host` there too.
+
 ## Commands
 
 ```bash
@@ -77,11 +132,14 @@ resticle [--config PATH] [--output plain|json] <command> …
 | `exclude PATH` | add a path or glob to the exclude file |
 | `exclude --include PATH` | add a `!` carve-out |
 | `exclude --remove PATH` | drop matching exclude-file lines |
+| `includes [root]` | tree TUI over the include file |
+| `include PATH` | add a path or wildcard to the include file |
+| `include --remove PATH` | drop matching include-file lines |
 | `check -c PATH` | would path be included/excluded |
 | `config` | print resolved config with passwords masked |
 | `init` | `restic init` for each configured repository |
 | `init --repo NAME` | init one repository only |
-| `backup` | loop each repo → one `restic backup` with all sources |
+| `backup` | loop each repo → one `restic backup` with all sources or includes |
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
 | `snapshots` | `restic snapshots` for each repository |
@@ -109,12 +167,40 @@ resticle excludes /home/user
 resticle excludes -f ./excludes.txt /
 ```
 
-Tri-state checkboxes; globs stay in the file; absolute paths under the root
-sync with the tree. Lock: `.<file>.tmp` (nano-style). The status line explains
-the highlighted row (glob, marker, path exclude, or `!` carve-out). On save the
-file is rewritten as comments, then patterns sorted alphabetically while
-ignoring a leading `!`. A carve-out stays next to the path it re-includes, so
-a later, more specific exclude can still drop children of a reopened directory.
+Globs stay in the file; literal paths under the root sync with the tree. Lock:
+`.<file>.tmp` (nano-style). The status line explains the highlighted row. On
+save the file is rewritten as comments, then patterns sorted alphabetically
+while ignoring a leading `!`. A carve-out stays next to the path it re-includes,
+so a later, more specific exclude can still drop children of a reopened
+directory.
+
+### Includes TUI
+
+```bash
+resticle includes /mnt/cache/appdata
+```
+
+Nothing is selected until you tick it. Space ticks or unticks.
+
+- Unticking something inside a ticked folder adds a line to the **exclude** file,
+  so files added to that folder later are still backed up.
+- Items matched by a wildcard line cannot be unticked; edit the file.
+- Saving changes only literal paths under the root you opened. Wildcards,
+  comments and line order are kept, and new paths go at the end.
+
+### Tree symbols
+
+| Symbol | Meaning |
+|---|---|
+| `[x]` | everything inside is backed up |
+| `[ ]` | nothing is |
+| `[-]` | partly |
+| `[?]` | not determined yet |
+| `[#]` | locked: a pattern or marker excludes it |
+
+Folders are scanned in the background, so `[?]` turns into an answer as the scan
+reaches them. It stays for folders that cannot be read, and when
+`backup.extra_args` holds `--exclude…` flags the tree cannot evaluate.
 
 ### Exclude (CLI)
 
@@ -137,7 +223,8 @@ resticle --output plain check -c /home/user/.cache/foo
 # exclude  /home/user/.cache/foo
 ```
 
-Exit `0` included, `2` excluded, `1` error.
+Exit `0` included, `2` excluded, `1` error. In include mode, `exclude` also
+covers paths that no include line selects, and the output says why.
 
 ### Init
 
@@ -158,7 +245,8 @@ resticle backup --repo local
 resticle backup --dry-run
 ```
 
-Per repository: one restic invocation with **all** `sources` (one snapshot).
+Per repository: one restic invocation with **all** `sources`, or the include
+file (one snapshot).
 
 Backup, init, snapshots, and unlock pass through restic’s exit code. Across
 repositories, `3` (incomplete backup) is kept unless a harder failure occurs.
@@ -178,9 +266,19 @@ paths are shown.
 ## Build
 
 ```bash
-make build && make test && make cross
+make build && make test && make dist-all
 ./bin/resticle --version
 ```
+
+## Tests
+
+`make test` runs the unit tests. `make report` runs the end-to-end scenarios:
+the real binary against a real restic repository, with the tree editors driven
+in `tmux`. It needs both installed and writes `dist/resticle-test-report.html`,
+one page with each scenario's explanation, commands, screens, checks and result.
+
+CI runs the scenarios before publishing anything. Snapshot artifacts and GitHub
+Releases include the report for the Linux x86_64 binary they ship.
 
 ## Roadmap
 

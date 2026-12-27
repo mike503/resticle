@@ -3,6 +3,11 @@
 #
 # Only set keys you need to override; commented blocks show defaults.
 
+# mode: exclude                 # or include: back up only what the include file
+#                               # lists (remove "sources" below; see README)
+# include:
+#   file: includes.txt          # default (next to this config)
+
 # exclude:
 #   file: excludes.txt          # default (next to this config)
 #   caches: true                # default → restic --exclude-caches

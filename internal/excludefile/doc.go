@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mike503/resticle/internal/pattern"
 )
 
 // Doc is the on-disk exclude file: raw lines preserved for merge-save.
@@ -93,7 +95,7 @@ func (d *Doc) Patterns() []string {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		line = os.ExpandEnv(line)
+		line = pattern.ExpandEnv(line)
 		if line != "" {
 			out = append(out, line)
 		}
@@ -117,27 +119,22 @@ func (d *Doc) SplitForRoot(root string) (globs []string, paths []string) {
 }
 
 // IsSyncPath reports whether line is an absolute filesystem path under root
-// with no glob metacharacters — i.e. something the tree can round-trip.
+// with no unescaped glob metacharacters — i.e. something the tree can round-trip.
 func IsSyncPath(line, root string) bool {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.HasPrefix(line, "!") {
 		return false
 	}
-	if !filepath.IsAbs(line) {
+	path, ok := pattern.UnescapeLine(line)
+	if !ok || !filepath.IsAbs(path) {
 		return false
 	}
-	if strings.ContainsAny(line, `*?[]`) {
-		return false
-	}
-	// Unescaped backslash only as path oddity — treat as non-sync if present
-	// in a glob-escape sense; plain Linux abs paths rarely have \.
-	p := filepath.Clean(line)
+	p := filepath.Clean(path)
 	root = filepath.Clean(root)
-	if p == root {
+	if p == root || root == string(filepath.Separator) {
 		return true
 	}
-	sep := string(filepath.Separator)
-	return strings.HasPrefix(p, root+sep)
+	return strings.HasPrefix(p, root+string(filepath.Separator))
 }
 
 // MergeSave rewrites the file: drop absolute-under-root paths, append generated
@@ -159,7 +156,7 @@ func (d *Doc) MergeSave(root string, generated []string) error {
 			kept = append(kept, raw)
 			continue
 		}
-		expanded := os.ExpandEnv(trimmed)
+		expanded := pattern.ExpandEnv(trimmed)
 		if IsSyncPath(expanded, root) {
 			continue // drop; replaced by generated
 		}
@@ -171,14 +168,17 @@ func (d *Doc) MergeSave(root string, generated []string) error {
 		kept = kept[:len(kept)-1]
 	}
 
-	kept = append(kept, uniqueSortedClean(generated)...)
+	for _, line := range uniqueSortedClean(generated) {
+		// restic expands variables in exclude files.
+		kept = append(kept, strings.ReplaceAll(line, "$", "$$"))
+	}
 	kept = OrderLines(kept)
 
 	body := ""
 	if len(kept) > 0 {
 		body = strings.Join(kept, "\n") + "\n"
 	}
-	if err := writeAtomic(d.Path, body); err != nil {
+	if err := WriteFile(d.Path, body); err != nil {
 		return err
 	}
 	d.RawLines = kept
@@ -203,7 +203,8 @@ func uniqueSortedClean(in []string) []string {
 	return out
 }
 
-func writeAtomic(path, body string) error {
+// WriteFile atomically replaces path, keeping the old content in path+".prev".
+func WriteFile(path, body string) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".resticle-write-*")
 	if err != nil {

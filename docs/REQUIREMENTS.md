@@ -42,7 +42,7 @@ and macOS arm64 must compile. TUI: bubbletea (chosen). restic on PATH or
 | Orphan path cleanup | roadmap |
 | Global pattern editor (`g` / pane) | roadmap |
 | Phase 1 read-only viewer/auditor (restic oracle) | planned |
-| Allowlist / `--files-from` | unlikely needed for default; see README |
+| Allowlist / `--files-from` (include mode) | **done**; see README |
 | Phase 3 Windows polish | planned |
 
 **Storage decision:** `config.yml` + flat exclude file. No SQLite for intent.

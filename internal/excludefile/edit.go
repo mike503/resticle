@@ -62,5 +62,5 @@ func (d *Doc) rewriteOrdered() error {
 	if len(d.RawLines) > 0 {
 		body = strings.Join(d.RawLines, "\n") + "\n"
 	}
-	return writeAtomic(d.Path, body)
+	return WriteFile(d.Path, body)
 }

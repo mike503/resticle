@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/mike503/resticle/internal/config"
+	"github.com/mike503/resticle/internal/includefile"
 	"github.com/mike503/resticle/internal/output"
 )
 
@@ -21,6 +22,7 @@ type backupEvent struct {
 	Repo     string   `json:"repo,omitempty"`
 	Location string   `json:"location,omitempty"`
 	Sources  []string `json:"sources,omitempty"`
+	Include  string   `json:"include_file,omitempty"`
 	DryRun   bool     `json:"dry_run,omitempty"`
 	Host     string   `json:"host,omitempty"`
 	ExitCode *int     `json:"exit_code,omitempty"`
@@ -32,7 +34,16 @@ type backupEvent struct {
 
 // Backup runs restic backup once per selected repository with all sources.
 func Backup(cfg *config.Config, opt BackupOptions) int {
-	if len(cfg.Sources) == 0 {
+	// what is backed up: sources, or the include file.
+	var targets []string
+	if cfg.IncludeMode() {
+		if err := checkIncludes(cfg.Include.File); err != nil {
+			return fail(opt.Mode, err.Error())
+		}
+		// Wildcards change the path set between runs, so restic's default
+		// host+paths grouping would lose the parent snapshot.
+		targets = []string{"--files-from", cfg.Include.File}
+	} else if len(cfg.Sources) == 0 {
 		return fail(opt.Mode, "no sources configured")
 	}
 	if len(cfg.Repositories) == 0 {
@@ -68,12 +79,17 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 				Repo:     name,
 				Location: repo.Location,
 				Sources:  cfg.Sources,
+				Include:  includeFile(cfg),
 				DryRun:   opt.DryRun,
 				Host:     cfg.Hostname,
 			})
 		} else {
-			fmt.Fprintf(os.Stderr, "resticle: backup repo=%s location=%s sources=%v dry_run=%v\n",
-				name, repo.Location, cfg.Sources, opt.DryRun)
+			what := fmt.Sprintf("sources=%v", cfg.Sources)
+			if cfg.IncludeMode() {
+				what = "include_file=" + cfg.Include.File
+			}
+			fmt.Fprintf(os.Stderr, "resticle: backup repo=%s location=%s %s dry_run=%v\n",
+				name, repo.Location, what, opt.DryRun)
 		}
 
 		env, err := EnvForRepo(repo)
@@ -106,8 +122,16 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		for _, name := range cfg.MarkersNames() {
 			args = append(args, "--exclude-if-present", name)
 		}
+		if cfg.IncludeMode() {
+			// Before extra_args so a --group-by there wins.
+			args = append(args, "--group-by=host")
+		}
 		args = append(args, cfg.Backup.ExtraArgs...)
-		args = append(args, cfg.Sources...)
+		if cfg.IncludeMode() {
+			args = append(args, targets...)
+		} else {
+			args = append(args, cfg.Sources...)
+		}
 
 		if !opt.Mode.IsJSON() && (opt.Verbose || opt.DryRun) {
 			fmt.Fprintf(os.Stderr, "resticle: exec %s %v\n", bin, redactArgs(args))
@@ -149,6 +173,29 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 	}
 
 	return CombineExit(codes...)
+}
+
+func includeFile(cfg *config.Config) string {
+	if cfg.IncludeMode() {
+		return cfg.Include.File
+	}
+	return ""
+}
+
+// checkIncludes rejects a missing, empty or matchless include file before any
+// repository is touched. restic itself reports individual lines that match nothing.
+func checkIncludes(path string) error {
+	doc, err := includefile.Load(path)
+	if err != nil {
+		return fmt.Errorf("include file: %w", err)
+	}
+	if len(doc.Entries()) == 0 {
+		return fmt.Errorf("no includes configured in %s", path)
+	}
+	if len(doc.Targets()) == 0 {
+		return fmt.Errorf("nothing listed in %s exists", path)
+	}
+	return nil
 }
 
 func emitRepoDone(mode output.Mode, name, location string, code *int, errMsg string) {

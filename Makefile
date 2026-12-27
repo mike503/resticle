@@ -1,5 +1,5 @@
 APP      := resticle
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.2.0-dev)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.3.0-dev)
 # Strip leading v from semver tags for artifact names / embedded version.
 VERSION_STRIPPED := $(patsubst v%,%,$(VERSION))
 GOOS    ?= $(shell go env GOOS)
@@ -12,7 +12,7 @@ GOFLAGS := -trimpath
 
 export CGO_ENABLED := 0
 
-.PHONY: all build test vet fmt tidy smoke dist dist-all dist-windows clean install
+.PHONY: all build test report vet fmt tidy smoke dist dist-all dist-windows clean install
 
 all: test build
 
@@ -22,8 +22,15 @@ build:
 test:
 	go test ./...
 
+# End-to-end scenarios against real restic and tmux, written up as one HTML file.
+# BIN_UNDER_TEST=path tests an existing binary instead of building one.
+REPORT ?= $(DISTDIR)/$(APP)-test-report.html
+report:
+	RESTICLE_BIN="$(abspath $(BIN_UNDER_TEST))" RESTICLE_REPORT="$(REPORT)" go test -tags=scenario -count=1 ./test/scenarios
+
 vet:
 	go vet ./...
+	go vet -tags=scenario ./test/scenarios
 
 fmt:
 	gofmt -w $$(find . -name '*.go' -not -path './.git/*')

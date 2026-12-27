@@ -7,13 +7,35 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Added
 
+- Progress line in the tree while folders are being scanned.
+- End-to-end scenario tests with an HTML report, attached to CI artifacts and
+  releases.
+- Include mode (`mode: include`): back up only what `includes.txt` lists, using
+  restic `--files-from` and `--group-by=host`.
+- `resticle includes [root]` tree TUI and `resticle include PATH` /
+  `include --remove`. `check` understands include mode.
 - [`docker/`](docker/README.md): container that runs `resticle backup` on a cron
   schedule. CI publishes it to `ghcr.io/mike503/resticle`.
 
 - [`docs/EXAMPLES.md`](docs/EXAMPLES.md) with common setup, backup, exclude,
   check, and scripting recipes.
+
+### Changed
+
+- The tree scans folders in the background and shows `[?]` until it knows
+  whether one is fully or partly backed up.
+- Excludes TUI: saving keeps literal paths that do not currently exist.
+
+### Fixed
+
+- The tree showed `[x]` for folders partly excluded by globs, `!` lines or
+  markers until they were opened.
+- Excludes TUI could not undo its own entries for names containing `* ? [`, and
+  wrote names containing `$` so that restic did not match them.
 
 ## [0.2.0] - 2026-12-19
 
@@ -52,6 +74,7 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - `--json` and `--plain` are rejected; use `--output`.
 
-[Unreleased]: https://github.com/mike503/resticle/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mike503/resticle/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mike503/resticle/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mike503/resticle/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mike503/resticle/releases/tag/v0.1.0

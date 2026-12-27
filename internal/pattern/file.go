@@ -36,7 +36,7 @@ func loadExcludeFile(path string) ([]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		line = os.ExpandEnv(line)
+		line = ExpandEnv(line)
 		if line == "" {
 			continue
 		}

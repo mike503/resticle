@@ -39,6 +39,9 @@ sources:
   - /srv/data
 ```
 
+To list what to back up instead of using `sources`, set `mode: include` and
+edit `config/includes.txt` (see the [main README](../README.md#include-or-exclude-mode)).
+
 Mount sources read-only at the same path they have on the host, so snapshot
 paths and excludes match it. For filesystems mounted underneath a source, note
 that `--one-file-system` skips them.
@@ -66,10 +69,11 @@ In the running container:
 
 ```bash
 docker exec -it resticle resticle excludes /srv/data
+docker exec -it resticle resticle includes /srv/data   # mode: include
 docker exec resticle resticle snapshots
 docker exec resticle resticle unlock     # after a backup was killed mid-run
 ```
 
-`/config` must be writable for the excludes commands.
+`/config` must be writable for the excludes and includes commands.
 
 Retention (`restic forget` / `prune`) is not handled.

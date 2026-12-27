@@ -145,3 +145,27 @@ sources:
 		t.Fatalf("want empty, got %v", c.Exclude.Present)
 	}
 }
+
+func TestMode(t *testing.T) {
+	base := "repositories:\n  a:\n    location: /r\n    password: p\n"
+	cases := []struct {
+		body string
+		ok   bool
+	}{
+		{"sources: [/etc]\n", true},
+		{"mode: include\n", true},
+		{"mode: include\ninclude:\n  file: list.txt\n", true},
+		{"mode: include\nsources: [/etc]\n", false},
+		{"include:\n  file: list.txt\n", false},
+		{"mode: both\n", false},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(t.TempDir(), "config.yml")
+		if err := os.WriteFile(path, []byte(base+tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); (err == nil) != tc.ok {
+			t.Errorf("%q: err=%v", tc.body, err)
+		}
+	}
+}

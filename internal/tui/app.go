@@ -5,13 +5,17 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mike503/resticle/internal/excludefile"
+	"github.com/mike503/resticle/internal/includefile"
 	"github.com/mike503/resticle/internal/pattern"
+	"github.com/mike503/resticle/internal/selection"
 	"github.com/mike503/resticle/internal/tree"
 )
 
@@ -24,16 +28,19 @@ const (
 
 // Config controls the interactive explorer.
 type Config struct {
-	RootPath string
-	Doc      *excludefile.Doc
-	ReadOnly bool
-	Lock     *excludefile.Lock // released on exit when non-nil
-	Markers  *pattern.Markers  // exclude-if-present / CACHEDIR.TAG (from config.yml)
+	RootPath  string
+	Excludes  *excludefile.Doc
+	Includes  *includefile.Doc // non-nil runs the include editor
+	ReadOnly  bool
+	Locks     []*excludefile.Lock // released on exit
+	Markers   *pattern.Markers    // exclude-if-present / CACHEDIR.TAG (from config.yml)
+	Sources   []string
+	ExtraArgs []string
 }
 
 // Result is returned after the TUI exits.
 type Result struct {
-	WroteTo string
+	WroteTo []string
 	Saved   bool
 	Aborted bool
 }
@@ -45,13 +52,27 @@ type model struct {
 	cwd      *tree.Node
 	cursor   int
 	scroll   int // first visible row (ncdu-style: cursor moves in-view before list scrolls)
+	gen      int // bumped on every selection change
 	sort     sortMode
 	status   string
 	width    int
 	height   int
 	result   Result
 	quitting bool
-	checker  pattern.Checker
+	sel      *selection.Selection
+	scan     *scan // the one running scan, if any
+	queued   int   // directories on screen still waiting, including that one
+	frame    int   // spinner animation
+}
+
+// scan is a background coverage walk.
+type scan struct {
+	path    string
+	sel     int // selection generation it was started for
+	started time.Time
+	stop    atomic.Bool
+	done    atomic.Bool
+	seen    atomic.Int64 // entries examined so far
 }
 
 var (
@@ -102,30 +123,15 @@ func defaultKeys() keyMap {
 	}
 }
 
-// Run starts the TUI and blocks until exit. Releases cfg.Lock when done.
+// Run starts the TUI and blocks until exit. Releases cfg.Locks when done.
 func Run(cfg Config) (Result, error) {
 	defer func() {
-		if cfg.Lock != nil {
-			cfg.Lock.Release()
+		for _, l := range cfg.Locks {
+			l.Release()
 		}
 	}()
 
-	globs, paths := cfg.Doc.SplitForRoot(cfg.RootPath)
-	markers := cfg.Markers
-	if markers == nil {
-		markers = pattern.DefaultMarkers()
-	}
-	var stack tree.Excluder
-	pm := pattern.NewMatcher(globs)
-	if !pm.Empty() || !markers.Empty() {
-		stack = &pattern.Stack{Patterns: pm, Markers: markers}
-	}
-	var book tree.PathBook
-	if len(paths) > 0 {
-		book = excludefile.NewPathSet(paths)
-	}
-
-	root, err := tree.RootWithMarkers(cfg.RootPath, stack, markers, book)
+	root, err := tree.Root(cfg.RootPath)
 	if err != nil {
 		return Result{}, err
 	}
@@ -133,17 +139,20 @@ func Run(cfg Config) (Result, error) {
 		_ = root.EnsureChildren()
 	}
 	m := model{
-		cfg:     cfg,
-		root:    root,
-		cwd:     root,
-		sort:    sortByName,
-		checker: stack,
+		cfg:  cfg,
+		root: root,
+		cwd:  root,
+		sort: sortByName,
+		sel: selection.New(selection.Options{
+			Root:      cfg.RootPath,
+			Excludes:  cfg.Excludes,
+			Includes:  cfg.Includes,
+			Markers:   cfg.Markers,
+			Sources:   cfg.Sources,
+			ExtraArgs: cfg.ExtraArgs,
+		}),
 	}
-	if m.checker == nil {
-		m.checker = pm
-	}
-	m.status = startupStatus(cfg, globs, paths, markers)
-	m.refreshWhy()
+	m.status = startupStatus(cfg)
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
@@ -154,33 +163,103 @@ func Run(cfg Config) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("unexpected model type")
 	}
+	if fm.scan != nil {
+		fm.scan.stop.Store(true)
+	}
 	return fm.result, nil
 }
 
-func startupStatus(cfg Config, globs, paths []string, markers *pattern.Markers) string {
+// editing is the file whose lines the ticks stand for.
+func (c Config) editing() string {
+	if c.Includes != nil {
+		return c.Includes.Path
+	}
+	return c.Excludes.Path
+}
+
+func startupStatus(cfg Config) string {
 	var parts []string
 	if cfg.ReadOnly {
 		parts = append(parts, styleRO.Render("READ-ONLY"))
 	}
-	parts = append(parts, filepath.Base(cfg.Doc.Path))
-	if n := len(globs); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d glob(s)", n))
-	}
-	if n := len(paths); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d path(s)", n))
-	}
-	if markers != nil && !markers.Empty() {
-		parts = append(parts, "markers on")
-	}
+	parts = append(parts, filepath.Base(cfg.editing()))
 	parts = append(parts, "w save · q quit")
 	return strings.Join(parts, " · ")
 }
 
-func (m model) Init() tea.Cmd {
-	return nil
+type tickMsg struct{}
+
+func tick() tea.Cmd {
+	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
+func (m model) Init() tea.Cmd {
+	return tick()
+}
+
+// Update handles input, then points the background scan at what is on screen.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(tickMsg); ok {
+		m.frame++
+		m.schedule()
+		return m, tick()
+	}
+	next, cmd := m.handle(msg)
+	nm := next.(model)
+	if !nm.quitting {
+		nm.schedule()
+	}
+	return nm, cmd
+}
+
+// wanted lists directories on screen that a scan could still resolve: visible
+// rows first, then the rest of this directory, then the directory itself.
+func (m *model) wanted() []string {
+	ents := m.entries()
+	start := max(0, min(m.scroll-m.parentOffset(), len(ents)))
+	end := min(start+m.listHeight(), len(ents))
+	var out []string
+	if n := m.cursorNode(); n != nil && n.IsDir && m.sel.NeedsScan(n.Path) {
+		out = append(out, n.Path)
+	}
+	for _, group := range [][]*tree.Node{ents[start:end], ents, {m.cwd}} {
+		for _, n := range group {
+			if n.IsDir && m.sel.NeedsScan(n.Path) {
+				out = append(out, n.Path)
+			}
+		}
+	}
+	return out
+}
+
+// schedule keeps one scan running for the most relevant directory.
+func (m *model) schedule() {
+	want := m.wanted()
+	unique := map[string]bool{}
+	for _, p := range want {
+		unique[p] = true
+	}
+	m.queued = len(unique)
+	if s := m.scan; s != nil && !s.done.Load() {
+		if s.sel == m.gen && len(want) > 0 && s.path == want[0] {
+			return
+		}
+		s.stop.Store(true)
+	}
+	m.scan = nil
+	if len(want) == 0 {
+		return
+	}
+	s := &scan{path: want[0], sel: m.gen, started: time.Now()}
+	run := m.sel.Scan(s.path)
+	m.scan = s
+	go func() {
+		run(&s.stop, &s.seen)
+		s.done.Store(true)
+	}()
+}
+
+func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	keys := defaultKeys()
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -222,15 +301,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.leaveDir()
 		case key.Matches(msg, keys.Toggle):
 			if !m.onParentRow() {
-				m.toggleCursor()
+				m.apply(func(n *tree.Node) (string, error) { return m.sel.Toggle(n.Path, n.IsDir) })
 			}
 		case key.Matches(msg, keys.Include):
 			if !m.onParentRow() {
-				m.setCursor(tree.Checked)
+				m.apply(func(n *tree.Node) (string, error) { return m.sel.Tick(n.Path, n.IsDir) })
 			}
 		case key.Matches(msg, keys.Exclude):
 			if !m.onParentRow() {
-				m.setCursor(tree.Unchecked)
+				m.apply(func(n *tree.Node) (string, error) { return m.sel.Untick(n.Path) })
 			}
 		case key.Matches(msg, keys.Sort):
 			if m.sort == sortByName {
@@ -271,7 +350,7 @@ func (m model) rowCount() int {
 }
 
 func (m model) listHeight() int {
-	h := m.height - 6
+	h := m.height - 7
 	if h < 3 {
 		h = 3
 	}
@@ -394,7 +473,8 @@ func (m *model) leaveDir() {
 	m.refreshWhy()
 }
 
-func (m *model) toggleCursor() {
+// apply runs a selection change on the highlighted row.
+func (m *model) apply(change func(*tree.Node) (string, error)) {
 	if m.cfg.ReadOnly {
 		m.status = styleErr.Render("read-only — cannot change selection")
 		return
@@ -403,33 +483,20 @@ func (m *model) toggleCursor() {
 	if n == nil {
 		return
 	}
-	if n.BaseExcluded {
-		pat := n.BasePattern
-		if pat == "" {
-			pat = "global pattern"
-		}
-		m.status = styleErr.Render(fmt.Sprintf("%s locked by %q (press g later / edit file)", n.Name, pat))
+	if strings.ContainsAny(n.Path, "\n\r") {
+		m.status = styleErr.Render("names containing a newline cannot be written to the file")
 		return
 	}
-	n.Toggle()
+	note, err := change(n)
+	if err != nil {
+		m.status = styleErr.Render(err.Error())
+		return
+	}
+	m.gen++
 	m.refreshWhy()
-}
-
-func (m *model) setCursor(s tree.State) {
-	if m.cfg.ReadOnly {
-		m.status = styleErr.Render("read-only — cannot change selection")
-		return
+	if note != "" {
+		m.status = n.Name + "  " + note
 	}
-	n := m.cursorNode()
-	if n == nil {
-		return
-	}
-	if n.BaseExcluded {
-		m.toggleCursor()
-		return
-	}
-	n.SetState(s)
-	m.refreshWhy()
 }
 
 func (m *model) refreshWhy() {
@@ -441,47 +508,7 @@ func (m *model) refreshWhy() {
 	if n == nil {
 		return
 	}
-	why := "include"
-	switch {
-	case n.BaseExcluded && n.BasePattern != "":
-		why = "exclude: " + n.BasePattern
-		if n.Parent != nil && n.Parent.BaseExcluded && n.Parent.Path != n.Path {
-			why = "exclude: under " + n.BasePattern
-		}
-	case n.BaseExcluded:
-		why = "exclude: base pattern"
-	case n.State == tree.Unchecked && n.Explicit:
-		why = "exclude: " + n.Path
-	case n.State == tree.Unchecked && n.Parent != nil && n.Parent.State == tree.Unchecked:
-		why = "exclude: parent"
-	case n.State == tree.Unchecked:
-		why = "exclude"
-	case n.State == tree.Partial:
-		why = "partial"
-	default:
-		why = explainChecker(m.checker, n.Path)
-	}
-	m.status = fmt.Sprintf("%s  %s", n.Name, why)
-}
-
-func explainChecker(c pattern.Checker, path string) string {
-	if c == nil {
-		return "include"
-	}
-	if s, ok := c.(*pattern.Stack); ok {
-		return s.Explain(path)
-	}
-	if pm, ok := c.(*pattern.Matcher); ok {
-		return pm.Explain(path)
-	}
-	r := pattern.Check(c, path)
-	if r.Excluded {
-		if r.Pattern != "" {
-			return "exclude: " + r.Pattern
-		}
-		return "exclude"
-	}
-	return "include"
+	m.status = fmt.Sprintf("%s  %s", n.Name, m.sel.Explain(n.Path))
 }
 
 func (m model) saveAndMaybeQuit() (tea.Model, tea.Cmd) {
@@ -489,15 +516,14 @@ func (m model) saveAndMaybeQuit() (tea.Model, tea.Cmd) {
 		m.status = styleErr.Render("read-only — not saving")
 		return m, nil
 	}
-	generated := pattern.GenerateDenylist(m.root)
-	if err := m.cfg.Doc.MergeSave(m.cfg.RootPath, generated); err != nil {
+	wrote, err := m.sel.Save()
+	if err != nil {
 		m.status = styleErr.Render(err.Error())
 		return m, nil
 	}
 	m.result.Saved = true
 	m.result.Aborted = false
-	m.result.WroteTo = m.cfg.Doc.Path
-	m.status = fmt.Sprintf("wrote %s (%s)", m.cfg.Doc.Path, pattern.WriteSummary(generated))
+	m.result.WroteTo = wrote
 	m.quitting = true
 	return m, tea.Quit
 }
@@ -508,14 +534,18 @@ func (m model) View() string {
 	}
 	var b strings.Builder
 
-	title := styleTitle.Render("resticle")
+	name := "resticle excludes"
+	if m.cfg.Includes != nil {
+		name = "resticle includes"
+	}
+	title := styleTitle.Render(name)
 	if m.cfg.ReadOnly {
 		title += " " + styleRO.Render("[RO]")
 	}
 	path := stylePath.Render(m.cwd.Path)
-	state := stateStyle(m.cwd.State).Render(m.cwd.State.Symbol())
+	state := symbol(m.sel.State(m.cwd.Path, m.cwd.IsDir))
 	b.WriteString(fmt.Sprintf("%s  %s  %s\n", title, state, path))
-	b.WriteString(stylePath.Render(m.cfg.Doc.Path) + "\n")
+	b.WriteString(stylePath.Render(m.cfg.editing()) + "\n")
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
 
 	ents := m.entries()
@@ -538,10 +568,10 @@ func (m model) View() string {
 		for i := start; i < end; i++ {
 			var line string
 			if m.hasParentRow() && i == 0 {
-				line = "  " + styleUncheck.Render("[ ]") + fmt.Sprintf("  %8s  %s", "", styleDir.Render(".."))
+				line = "     " + fmt.Sprintf("  %8s  %s", "", styleDir.Render(".."))
 			} else {
 				n := ents[i-m.parentOffset()]
-				line = formatEntry(n)
+				line = formatEntry(n, m.sel.State(n.Path, n.IsDir))
 			}
 			if i == m.cursor {
 				line = styleCursor.Render(line)
@@ -556,17 +586,13 @@ func (m model) View() string {
 		help = "READ-ONLY  → open  ← up  pgup/pgdn  S sort  q quit"
 	}
 	b.WriteString(styleHelp.Render(help) + "\n")
-	b.WriteString(styleStatus.Render(m.status))
+	b.WriteString(styleStatus.Render(m.status) + "\n")
+	b.WriteString(stylePartial.Render(m.progress()))
 	return b.String()
 }
 
-func formatEntry(n *tree.Node) string {
-	var sym string
-	if n.BaseExcluded {
-		sym = styleBase.Render(tree.BaseSymbol())
-	} else {
-		sym = stateStyle(n.State).Render(n.State.Symbol())
-	}
+func formatEntry(n *tree.Node, st selection.State) string {
+	sym := symbol(st)
 	size := formatSize(n.Size)
 	name := n.Name
 	switch {
@@ -580,20 +606,43 @@ func formatEntry(n *tree.Node) string {
 	case n.IsDir:
 		name = styleDir.Render(name + "/")
 	}
-	if n.BaseExcluded && n.BasePattern != "" {
-		name = name + styleBase.Render("  ← "+n.BasePattern)
-	}
 	return fmt.Sprintf("  %s  %8s  %s", sym, size, name)
 }
 
-func stateStyle(s tree.State) lipgloss.Style {
-	switch s {
-	case tree.Checked:
-		return styleChecked
-	case tree.Partial:
-		return stylePartial
+var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// progress is the line shown while [?] rows are still being worked out. Quick
+// scans are not announced, to avoid flicker.
+func (m model) progress() string {
+	s := m.scan
+	if s == nil || s.done.Load() || time.Since(s.started) < 200*time.Millisecond {
+		return ""
+	}
+	name, err := filepath.Rel(m.cfg.RootPath, s.path)
+	if err != nil || name == "." {
+		name = s.path
+	}
+	folders := "folders"
+	if m.queued == 1 {
+		folders = "folder"
+	}
+	return fmt.Sprintf("%s scanning %s/ · %d items checked · %d %s to go",
+		spinner[m.frame%len(spinner)], name, s.seen.Load(), m.queued, folders)
+}
+
+// symbol renders the checkbox: [?] whenever full or partial is not yet certain.
+func symbol(st selection.State) string {
+	switch {
+	case st.Locked:
+		return styleBase.Render("[#]")
+	case st.Coverage == selection.Full:
+		return styleChecked.Render("[x]")
+	case st.Coverage == selection.Partial:
+		return stylePartial.Render("[-]")
+	case st.Coverage == selection.None:
+		return styleUncheck.Render("[ ]")
 	default:
-		return styleUncheck
+		return stylePartial.Render("[?]")
 	}
 }
 
@@ -613,11 +662,4 @@ func formatSize(n int64) string {
 	default:
 		return fmt.Sprintf("%dB", n)
 	}
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

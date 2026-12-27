@@ -1,0 +1,174 @@
+//go:build scenario
+
+package scenarios
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+var treeScenarios = []scenario{
+	{
+		group: "Tree editor", title: "Partly excluded folders show before you open them", needs: "tmux",
+		what: "Each folder is scanned in the background and marked [x] all, [-] part or [ ] none. A folder with a .nobackup marker is locked [#].",
+		why:  "A tick must never claim more is backed up than really is.",
+		run: func(s *S) {
+			s.Files("data/clean/a", "data/mixed/deep/x.log", "data/mixed/deep/y", "data/marked/.nobackup", "data/marked/f")
+			s.Write("excludes.txt", "*.log\n")
+			s.Show("excludes.txt")
+			tm := s.Terminal("excludes", "data")
+			tm.Ready()
+			screen := tm.Screen("first screen, nothing opened")
+			tm.Row(screen, "clean", "[x]")
+			tm.Row(screen, "mixed", "[-]")
+			tm.Row(screen, "marked", "[#]")
+			tm.Keys("q")
+			tm.Exited()
+		},
+	},
+	{
+		group: "Tree editor", title: "Untick a folder and save", needs: "tmux",
+		what: "Space unticks the highlighted folder; w writes one exclude line and quits.",
+		why:  "The main way to build an exclude list.",
+		run: func(s *S) {
+			s.Files("data/keep/a", "data/drop/b")
+			s.Config("sources:\n  - $WORK/data\n")
+			tm := s.Terminal("excludes", "data")
+			tm.Ready()
+			tm.Select("drop")
+			tm.Keys("Space")
+			screen := tm.Screen("after unticking drop")
+			tm.Row(screen, "drop", "[ ]")
+			tm.Keys("w")
+			tm.Exited()
+			s.Check("exclude file has the one line", s.Show("excludes.txt") == "$WORK/data/drop\n", s.Read("excludes.txt"))
+		},
+	},
+	{
+		group: "Tree editor", title: "Tick what to back up", needs: "tmux",
+		what: "The include editor starts with nothing selected. Ticking adds lines, and unticking something inside a ticked folder adds an exclude. Hand-written lines stay.",
+		why:  "Build a precise selection without typing paths, and still catch files added later.",
+		run: func(s *S) {
+			s.Files("apps/radarr/db", "apps/radarr/logs/l", "apps/plex/prefs", "apps/sonarr/cfg")
+			s.Config(includeMode)
+			s.Write("includes.txt", "# hand written\n$WORK/apps/*/cfg\n")
+			s.Show("includes.txt")
+			tm := s.Terminal("includes", "apps")
+			tm.Ready()
+			screen := tm.Screen("start: only the wildcard selects anything")
+			tm.Row(screen, "radarr", "[ ]")
+			tm.Row(screen, "sonarr", "[x]")
+			tm.Select("radarr")
+			tm.Keys("Space", "Enter")
+			tm.Select("logs")
+			tm.Keys("Space")
+			screen = tm.Screen("inside radarr after unticking logs")
+			tm.Row(screen, "db", "[x]")
+			tm.Row(screen, "logs", "[ ]")
+			tm.Keys("h")
+			tm.Ready()
+			screen = tm.Screen("back at the top")
+			tm.Row(screen, "radarr", "[-]")
+			tm.Keys("w")
+			tm.Exited()
+			inc := s.Show("includes.txt")
+			s.Check("include file keeps hand-written lines and gains radarr", inc == "# hand written\n$WORK/apps/*/cfg\n$WORK/apps/radarr\n", inc)
+			s.Has("exclude file", s.Show("excludes.txt"), "$WORK/apps/radarr/logs")
+			s.Init()
+			_, code := s.Run("backup")
+			s.Exit(code, 0)
+			s.Stored([]string{"apps/radarr/db", "apps/sonarr/cfg"}, []string{"apps/radarr/logs/l", "apps/plex/prefs"})
+		},
+	},
+	{
+		group: "Tree editor", title: "A wildcard match cannot be unticked", needs: "tmux", failure: true,
+		what: "Items selected by a wildcard line stay ticked, and the status line names the line to edit.",
+		why:  "restic would ignore an exclude for them, so pretending to untick would be a lie.",
+		run: func(s *S) {
+			s.Files("apps/a.db")
+			s.Config(includeMode)
+			s.Write("includes.txt", "$WORK/apps/*.db\n")
+			s.Show("includes.txt")
+			tm := s.Terminal("includes", "apps")
+			tm.Ready()
+			tm.Select("a.db")
+			tm.Keys("Space")
+			screen := tm.Screen("after pressing space")
+			tm.Row(screen, "a.db", "[x]")
+			s.Has("status line", screen, "edit the include file")
+			tm.Keys("q")
+			tm.Exited()
+		},
+	},
+	{
+		group: "Tree editor", title: "Quit without saving", needs: "tmux",
+		what: "q leaves both files exactly as they were.",
+		why:  "You can explore safely.",
+		run: func(s *S) {
+			s.Files("data/a/f")
+			s.Write("excludes.txt", "*.log\n")
+			tm := s.Terminal("excludes", "data")
+			tm.Ready()
+			tm.Select("a")
+			tm.Keys("Space")
+			tm.Screen("unticked but not saved")
+			tm.Keys("q")
+			tm.Exited()
+			body := s.Show("excludes.txt")
+			s.Check("exclude file is unchanged", body == "*.log\n", body)
+		},
+	},
+	{
+		group: "Tree editor", title: "Read-only while the file is locked", needs: "tmux", failure: true,
+		what: "If another session holds the lock and you decline to break it, the tree opens read-only and refuses changes.",
+		why:  "No two editors can clobber each other.",
+		run: func(s *S) {
+			s.Files("data/a/f")
+			s.Write("excludes.txt", "")
+			host, _ := os.Hostname()
+			s.Write(".excludes.txt.tmp", fmt.Sprintf("pid=%d\nhost=%s\n", os.Getpid(), host))
+			tm := s.Terminal("excludes", "data")
+			tm.Wait("the lock question", func(sc string) bool { return strings.Contains(sc, "?") })
+			tm.Screen("lock question")
+			tm.Keys("n", "Enter")
+			tm.Ready()
+			tm.Select("a")
+			tm.Keys("Space")
+			screen := tm.Screen("after pressing space")
+			s.Has("screen", screen, "read-only")
+			tm.Row(screen, "a", "[x]")
+			tm.Keys("q")
+			tm.Exited()
+		},
+	},
+	{
+		group: "Tree editor", title: "Progress is shown during a long scan", needs: "tmux",
+		what: "While folders still read [?], a spinner names the folder being scanned, how many items have been checked and how many folders remain. It disappears when done.",
+		why:  "You can tell it is working, not stuck.",
+		run: func(s *S) {
+			for d := range 40 {
+				for f := range 100 {
+					s.Write(fmt.Sprintf("big/tree/d%03d/f%03d", d, f), "")
+				}
+			}
+			// Many patterns make each item slow enough to see the scan.
+			var patterns strings.Builder
+			for i := range 800 {
+				fmt.Fprintf(&patterns, "*.ignored%d\n", i)
+			}
+			s.Write("excludes.txt", patterns.String())
+			tm := s.Terminal("excludes", "big")
+			tm.Wait("the spinner", func(sc string) bool { return strings.Contains(sc, "scanning tree/") })
+			screen := tm.Screen("while scanning 4,000 files")
+			s.Has("screen", screen, "items checked")
+			tm.Row(screen, "tree", "[?]")
+			tm.Ready()
+			screen = tm.Screen("finished")
+			tm.Row(screen, "tree", "[x]")
+			s.Lacks("screen", screen, "scanning")
+			tm.Keys("q")
+			tm.Exited()
+		},
+	},
+}

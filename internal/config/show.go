@@ -39,6 +39,10 @@ func (c *Config) Redacted() map[string]any {
 		},
 		"repositories": repos,
 		"sources":      c.Sources,
+		"mode":         c.Mode,
+	}
+	if c.IncludeMode() {
+		out["include"] = map[string]any{"file": c.Include.File}
 	}
 	if len(c.Backup.ExtraArgs) > 0 {
 		out["backup"] = map[string]any{"extra_args": c.Backup.ExtraArgs}
@@ -59,6 +63,10 @@ func (c *Config) FormatPlain() string {
 		out = "plain"
 	}
 	fmt.Fprintf(&b, "output: %s\n", out)
+	fmt.Fprintf(&b, "mode: %s\n", c.Mode)
+	if c.IncludeMode() {
+		fmt.Fprintf(&b, "include.file: %s\n", c.Include.File)
+	}
 	fmt.Fprintf(&b, "exclude.file: %s\n", c.Exclude.File)
 	fmt.Fprintf(&b, "exclude.caches: %v\n", c.ExcludeCachesEnabled())
 	fmt.Fprintf(&b, "exclude.present: %s\n", strings.Join(c.Exclude.Present, ", "))
