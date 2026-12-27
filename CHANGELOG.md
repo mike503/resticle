@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- [`docker/`](docker/README.md): container that runs `resticle backup` on a cron
+  schedule. CI publishes it to `ghcr.io/mike503/resticle`.
+
 - [`docs/EXAMPLES.md`](docs/EXAMPLES.md) with common setup, backup, exclude,
   check, and scripting recipes.
 

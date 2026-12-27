@@ -1,0 +1,7 @@
+# Keep the Docker build context to what the image needs.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!docker/entrypoint.sh

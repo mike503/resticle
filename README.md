@@ -26,6 +26,10 @@ Artifact names match other mike503 Go tools:
 Version is injected at link time (`-X main.Version=…`). Locally `make build`
 uses `git describe`; override with `make dist-all VERSION=0.2.0`.
 
+## Docker
+
+To run backups on a schedule in a container, see [`docker/`](docker/README.md).
+
 ## Config
 
 Default: `~/.config/resticle/config.yml` (or `$RESTICLE_CONFIG`).
@@ -188,4 +192,5 @@ make build && make test && make cross
 
 ## Out of scope (for now)
 
-Scheduling, retention/forget UI, alerting, multi-host fleet.
+Scheduling (the [container](docker/README.md) handles it), retention/forget UI,
+alerting, multi-host fleet.

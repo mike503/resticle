@@ -16,11 +16,17 @@ permissions:
 
 jobs:
   test:
+    # ci.yml has an image job (skipped on tags); GitHub still checks its permissions
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/ci.yml
 
   binaries:
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,3 +91,14 @@ jobs:
             ```
 
             Requires [restic](https://restic.net/) on `$PATH` (verified against 0.20.0).
+
+  # Container image for a version tag (not for workflow_dispatch).
+  image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: binaries
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.binaries.outputs.version }}

@@ -1,0 +1,15 @@
+# Copy, adjust the paths, then from the copy's directory:
+#   docker compose up -d
+# Build the image first (see README.md in docker/).
+services:
+  resticle:
+    image: resticle
+    container_name: resticle
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC
+      SCHEDULE: "17 3 * * *"   # cron syntax, in TZ
+    volumes:
+      - ./config:/config       # config.yml and excludes.txt
+      - ./cache:/cache         # restic cache
+      - /srv/data:/srv/data:ro # what to back up, same path as on the host
