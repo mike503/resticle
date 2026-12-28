@@ -436,8 +436,14 @@ func (tm *Term) Screen(label string) string {
 	tm.s.t.Helper()
 	time.Sleep(150 * time.Millisecond)
 	screen := tm.capture()
-	tm.s.r.Steps = append(tm.s.r.Steps, step{Kind: "screen", Label: label, Body: screen})
+	tm.Record(label, screen)
 	return screen
+}
+
+// Record puts a screen already captured into the report. Use it for passing
+// states, which a second capture could miss.
+func (tm *Term) Record(label, screen string) {
+	tm.s.r.Steps = append(tm.s.r.Steps, step{Kind: "screen", Label: label, Body: screen})
 }
 
 // Row checks the checkbox drawn beside name.

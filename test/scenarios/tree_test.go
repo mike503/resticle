@@ -223,13 +223,13 @@ var treeScenarios = []scenario{
 			}
 			// Many patterns make each item slow enough to see the scan.
 			var patterns strings.Builder
-			for i := range 800 {
+			for i := range 3000 {
 				fmt.Fprintf(&patterns, "*.ignored%d\n", i)
 			}
 			s.Write("excludes.txt", patterns.String())
 			tm := s.Terminal("excludes", "big")
-			tm.Wait("the spinner", func(sc string) bool { return strings.Contains(sc, "scanning tree/") })
-			screen := tm.Screen("while scanning 4,000 files")
+			screen := tm.Wait("the spinner", func(sc string) bool { return strings.Contains(sc, "scanning tree/") })
+			tm.Record("while scanning 4,000 files", screen)
 			s.Has("screen", screen, "items checked")
 			tm.Row(screen, "tree", "[?]")
 			tm.Ready()
