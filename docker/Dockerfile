@@ -17,6 +17,7 @@ RUN apk add --no-cache ca-certificates openssh-client restic supercronic tzdata
 COPY --from=build /out/resticle /usr/local/bin/resticle
 COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 ENV RESTICLE_CONFIG=/config/config.yml \
+    RESTICLE_CONTAINER=1 \
     RESTIC_CACHE_DIR=/cache \
     SCHEDULE="17 3 * * *"
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

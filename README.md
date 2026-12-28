@@ -26,6 +26,17 @@ Artifact names match other mike503 Go tools:
 Version is injected at link time (`-X main.Version=…`). Locally `make build`
 uses `git describe`; override with `make dist-all VERSION=0.2.0`.
 
+### Updating
+
+```bash
+resticle self-update -n   # is there a newer release?
+resticle self-update      # install it
+```
+
+It downloads the release binary for your OS and CPU, checks its sha256 and
+replaces the running one, so it needs write access to that folder. It only works
+on release builds. The container image is updated by pulling a new one.
+
 ## Docker
 
 To run backups on a schedule in a container, see [`docker/`](docker/README.md).
@@ -146,6 +157,7 @@ resticle [--config PATH] [--output plain|json] <command> …
 | `snapshots` | `restic snapshots` for each repository |
 | `unlock` | `restic unlock` for each repository |
 | `rm PATH` | remove a path from snapshots and free its space |
+| `self-update` | replace the binary with the latest release (`-n` only checks) |
 
 **Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--output` (CLI wins).
 In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines

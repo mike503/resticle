@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `resticle self-update` installs the latest GitHub release after checking its
+  sha256 (`-n` only checks). The container image refuses; pull a new one.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added

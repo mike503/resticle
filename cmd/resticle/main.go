@@ -125,6 +125,8 @@ haveCmd:
 		return cmdUnlock(configFlag, mode, rest)
 	case "snapshots":
 		return cmdSnapshots(configFlag, mode, rest)
+	case "self-update":
+		return cmdSelfUpdate(mode, rest)
 	case "config":
 		return cmdConfig(configFlag, mode, rest)
 	case "help":
@@ -1264,6 +1266,7 @@ Commands:
   snapshots           list restic snapshots for each repository
   rm PATH             remove a path from snapshots and free its space
   unlock              remove stale restic locks
+  self-update         update resticle to the latest release
   help                show this help
 
 Global:
@@ -1285,6 +1288,7 @@ See: resticle excludes -h | resticle exclude -h | resticle check -h
      resticle includes -h | resticle include -h
      resticle config -h | resticle init -h | resticle backup -h
      resticle snapshots -h | resticle unlock -h | resticle rm -h
+     resticle self-update -h
 `, cfg)
 }
 
