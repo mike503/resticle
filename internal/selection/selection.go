@@ -76,13 +76,10 @@ func New(opt Options) *Selection {
 		for _, e := range opt.Includes.Entries() {
 			if e.Literal != "" && s.Manages(e.Literal) {
 				s.include[e.Literal] = true
-				continue
-			}
-			for _, p := range e.Matches() {
-				s.fixed[p] = e.Line
 			}
 		}
 	}
+	s.expand()
 	for _, a := range opt.ExtraArgs {
 		if strings.HasPrefix(a, "--exclude") || strings.HasPrefix(a, "--iexclude") || strings.HasPrefix(a, "-e") {
 			s.opaque = true
@@ -91,6 +88,29 @@ func New(opt Options) *Selection {
 	s.savedExclude, s.savedInclude = maps.Clone(s.exclude), maps.Clone(s.include)
 	s.rebuild("")
 	return s
+}
+
+// expand matches the include lines that are not editable here against the disk.
+func (s *Selection) expand() {
+	s.fixed = map[string]string{}
+	if s.opt.Includes == nil {
+		return
+	}
+	for _, e := range s.opt.Includes.Entries() {
+		if e.Literal != "" && s.Manages(e.Literal) {
+			continue
+		}
+		for _, p := range e.Matches() {
+			s.fixed[p] = e.Line
+		}
+	}
+}
+
+// Refresh forgets what was read from disk for path, everything in it and the
+// folders above, so they are scanned afresh. Ticks, saved or not, are kept.
+func (s *Selection) Refresh(path string) {
+	s.expand()
+	s.rebuild(path)
 }
 
 // IncludeMode reports whether an include file drives the selection.
@@ -119,7 +139,7 @@ func (s *Selection) rebuild(changed string) {
 		below:    map[string]bool{},
 		oneFS:    slices.Contains(s.opt.ExtraArgs, "--one-file-system") || slices.Contains(s.opt.ExtraArgs, "-x"),
 		mounts:   map[string]bool{},
-		cache:    map[string]Coverage{},
+		cache:    map[string]entry{},
 	}
 	for _, p := range s.opt.Sources {
 		r.mounts[p] = true
@@ -137,9 +157,9 @@ func (s *Selection) rebuild(changed string) {
 	}
 	if old := s.r; old != nil && !s.negated {
 		old.mu.Lock()
-		for p, c := range old.cache {
-			if !related(p, changed) {
-				r.cache[p] = c
+		for p, e := range old.cache {
+			if e.done && !related(p, changed) {
+				r.cache[p] = e
 			}
 		}
 		old.mu.Unlock()
@@ -153,7 +173,7 @@ func (s *Selection) State(path string, isDir bool) State {
 	below := isDir && s.r.below[path]
 	// A directory matched by a pattern stays filtered even if it were listed.
 	locked := v.why != "" && s.lockedAt(path) ||
-		s.IncludeMode() && !v.covered && isDir && (s.r.matcher.Excludes(path) || s.r.markers.Detect(path) != "")
+		s.IncludeMode() && !v.covered && isDir && s.filtered(path) != ""
 
 	var c Coverage
 	switch {
@@ -165,12 +185,34 @@ func (s *Selection) State(path string, isDir bool) State {
 		if v.admitted && !below && s.r.blocks(path) != "" {
 			return State{Coverage: None, Locked: true}
 		}
-		c, _ = s.r.cached(path)
+		c = s.r.cached(path).cov
 	}
 	if (c == Full || c == Partial) && s.opaque {
 		c = Unknown
 	}
 	return State{Coverage: c}
+}
+
+// filtered says what would empty an unlisted directory even if it were listed:
+// a pattern or marker. A literal exclude does not count, ticking removes it.
+func (s *Selection) filtered(path string) string {
+	if s.globbed.Excludes(path) {
+		return s.globbed.MatchingPattern(path)
+	}
+	return s.r.markers.Detect(path)
+}
+
+// Size is the size of what is backed up in a directory, if the scan has got
+// that far. atLeast means something in it could not be read.
+func (s *Selection) Size(path string) (bytes int64, atLeast, ok bool) {
+	if s.opaque {
+		return 0, false, false
+	}
+	if !s.r.eval(path).admitted && !s.r.below[path] {
+		return 0, false, true
+	}
+	e := s.r.cached(path)
+	return e.bytes, e.short, e.done
 }
 
 // lockedAt reports whether an excluded path cannot be re-included by editing
@@ -192,12 +234,12 @@ func (s *Selection) lockedAt(path string) bool {
 func (s *Selection) Scan(path string) func(stop *atomic.Bool, seen *atomic.Int64) {
 	r := s.r
 	v := r.eval(path)
-	return func(stop *atomic.Bool, seen *atomic.Int64) { r.scan(path, v.admitted, stop, seen) }
+	return func(stop *atomic.Bool, seen *atomic.Int64) { r.scan(path, v.admitted, stop, seen, nil) }
 }
 
 // NeedsScan reports whether scanning path could tell us more.
 func (s *Selection) NeedsScan(path string) bool {
-	if _, done := s.r.cached(path); done {
+	if s.r.cached(path).done {
 		return false
 	}
 	v := s.r.eval(path)
@@ -258,13 +300,30 @@ func (s *Selection) excludesUnder(path string) bool {
 // Tick selects path and everything in it.
 func (s *Selection) Tick(path string, isDir bool) (string, error) {
 	if s.State(path, isDir).Locked {
-		return "", fmt.Errorf("locked: %s", s.Explain(path))
+		why := s.Explain(path)
+		if by := s.filtered(path); by != "" && !s.r.eval(path).covered {
+			why = "exclude: " + by
+		}
+		return "", fmt.Errorf("locked: %s", why)
 	}
 	exclude, include := maps.Clone(s.exclude), maps.Clone(s.include)
-	top, err := s.unexclude(path)
-	if err != nil {
-		s.exclude = exclude
-		return "", err
+	top, stale := path, ""
+	if s.IncludeMode() && !s.r.eval(path).covered {
+		// Nothing above is listed, so literal excludes up there filter nothing
+		// wanted. Drop them; excluding their other contents would be noise.
+		for p := filepath.Dir(path); s.Manages(p) && filepath.Dir(p) != p; p = filepath.Dir(p) {
+			if s.exclude[p] {
+				delete(s.exclude, p)
+				top, stale = p, "removed the old exclude on "+p
+			}
+		}
+		maps.DeleteFunc(s.exclude, func(p string, _ bool) bool { return within(p, path) })
+	} else {
+		var err error
+		if top, err = s.unexclude(path); err != nil {
+			s.exclude = exclude
+			return "", err
+		}
 	}
 	s.commit(exclude, include, top)
 	if s.IncludeMode() && !s.r.eval(path).covered {
@@ -280,7 +339,7 @@ func (s *Selection) Tick(path string, isDir bool) (string, error) {
 	if v := s.r.eval(path); !v.admitted {
 		return "still " + s.Explain(path), nil
 	}
-	return "", nil
+	return stale, nil
 }
 
 // Untick deselects path.

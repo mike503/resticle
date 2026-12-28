@@ -7,6 +7,25 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+### Added
+
+- The trees show the size of what is selected, per row and for the current
+  folder. `t` adds whole folder sizes.
+- `r` recounts the current folder and its parents; `h` or `?` shows the keys;
+  Home and End jump to the top and bottom.
+
+### Removed
+
+- The vim keys `h` `j` `k` `l` and Ctrl+U / Ctrl+D. Use the arrows and PgUp /
+  PgDn; `h` now opens help.
+
+### Fixed
+
+- In include mode, an old exclude line on an unlisted parent no longer blocks
+  ticking a folder inside it.
+
 ## [0.3.1] - 2026-12-27
 
 ### Added
@@ -94,7 +113,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - `--json` and `--plain` are rejected; use `--output`.
 
-[Unreleased]: https://github.com/mike503/resticle/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/mike503/resticle/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mike503/resticle/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/mike503/resticle/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mike503/resticle/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mike503/resticle/compare/v0.1.0...v0.2.0

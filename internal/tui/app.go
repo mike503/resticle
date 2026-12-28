@@ -1,10 +1,10 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -61,17 +61,22 @@ type model struct {
 	result   Result
 	quitting bool
 	sel      *selection.Selection
-	scan     *scan // the one running scan, if any
-	queued   int   // directories on screen still waiting, including that one
-	frame    int   // spinner animation
-	asking   bool  // the exit popup is open
-	onExit   bool  // its Exit button is highlighted
+	scan     *scan        // the one running scan, if any
+	queued   int          // directories on screen still waiting, including that one
+	frame    int          // spinner animation
+	order    []*tree.Node // cwd sorted by size, fixed so rows do not move
+	totals   *totals      // whole folder sizes, counted once asked for
+	showAll  bool         // the total column is on
+	helping  bool         // the key list is open
+	asking   bool         // the exit popup is open
+	onExit   bool         // its Exit button is highlighted
 }
 
 // scan is a background coverage walk over the directories on screen, in turn.
 type scan struct {
 	sel     int        // selection generation it was started for
 	cwd     *tree.Node // directory it was started in
+	started time.Time  // when the walking began, restarts included
 	current atomic.Pointer[job]
 	stop    atomic.Bool
 	done    atomic.Bool
@@ -80,9 +85,9 @@ type scan struct {
 
 // job is one directory of a scan.
 type job struct {
-	path    string
-	started time.Time
-	run     func(stop *atomic.Bool, seen *atomic.Int64)
+	path  string
+	total bool // counting a whole folder, not what is selected
+	run   func(stop *atomic.Bool, seen *atomic.Int64)
 }
 
 var (
@@ -112,6 +117,11 @@ type keyMap struct {
 	Toggle   key.Binding
 	Save     key.Binding
 	Sort     key.Binding
+	Total    key.Binding
+	Top      key.Binding
+	Bottom   key.Binding
+	Refresh  key.Binding
+	Help     key.Binding
 	Quit     key.Binding
 	Include  key.Binding
 	Exclude  key.Binding
@@ -119,15 +129,20 @@ type keyMap struct {
 
 func defaultKeys() keyMap {
 	return keyMap{
-		Up:       key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
-		Down:     key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
-		PageUp:   key.NewBinding(key.WithKeys("pgup", "ctrl+u"), key.WithHelp("pgup", "page up")),
-		PageDown: key.NewBinding(key.WithKeys("pgdown", "ctrl+d"), key.WithHelp("pgdn", "page down")),
-		Enter:    key.NewBinding(key.WithKeys("enter", "right", "l"), key.WithHelp("→/enter", "open")),
-		Back:     key.NewBinding(key.WithKeys("left", "h", "backspace"), key.WithHelp("←/h", "up dir")),
+		Up:       key.NewBinding(key.WithKeys("up"), key.WithHelp("↑", "up")),
+		Down:     key.NewBinding(key.WithKeys("down"), key.WithHelp("↓", "down")),
+		PageUp:   key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "page up")),
+		PageDown: key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdn", "page down")),
+		Enter:    key.NewBinding(key.WithKeys("enter", "right"), key.WithHelp("→/enter", "open")),
+		Back:     key.NewBinding(key.WithKeys("left", "backspace"), key.WithHelp("←", "up dir")),
 		Toggle:   key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "toggle")),
 		Save:     key.NewBinding(key.WithKeys("s", "w"), key.WithHelp("s", "save")),
 		Sort:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/size")),
+		Total:    key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "total sizes")),
+		Top:      key.NewBinding(key.WithKeys("home"), key.WithHelp("home", "top")),
+		Bottom:   key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "bottom")),
+		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
+		Help:     key.NewBinding(key.WithKeys("?", "h"), key.WithHelp("h/?", "help")),
 		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 		Include:  key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
 		Exclude:  key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "exclude")),
@@ -150,10 +165,11 @@ func Run(cfg Config) (Result, error) {
 		_ = root.EnsureChildren()
 	}
 	m := model{
-		cfg:  cfg,
-		root: root,
-		cwd:  root,
-		sort: sortByName,
+		cfg:    cfg,
+		root:   root,
+		cwd:    root,
+		sort:   sortByName,
+		totals: &totals{},
 		sel: selection.New(selection.Options{
 			Root:      cfg.RootPath,
 			Excludes:  cfg.Excludes,
@@ -255,8 +271,23 @@ func (m *model) schedule() {
 			paths = append(paths, p)
 		}
 	}
+	var whole []string
+	if m.showAll {
+		for _, n := range append(slices.Clone(m.entries()), m.cwd) {
+			if _, ok := m.totals.get(n.Path); n.IsDir && !ok {
+				whole = append(whole, n.Path)
+			}
+		}
+	}
 	m.queued = len(paths)
+	for _, p := range whole {
+		if !unique[p] {
+			m.queued++
+		}
+	}
+	started := time.Now()
 	if s := m.scan; s != nil && !s.done.Load() {
+		started = s.started
 		n := m.cursorNode()
 		waiting := n != nil && n.IsDir && m.sel.NeedsScan(n.Path)
 		if j := s.current.Load(); s.sel == m.gen && s.cwd == m.cwd && (!waiting || j == nil || j.path == n.Path) {
@@ -265,21 +296,24 @@ func (m *model) schedule() {
 		s.stop.Store(true)
 	}
 	m.scan = nil
-	if len(paths) == 0 {
+	if len(paths)+len(whole) == 0 {
 		return
 	}
-	jobs := make([]*job, len(paths))
-	for i, p := range paths {
-		jobs[i] = &job{path: p, run: m.sel.Scan(p)}
+	var jobs []*job
+	for _, p := range paths {
+		jobs = append(jobs, &job{path: p, run: m.sel.Scan(p)})
 	}
-	s := &scan{sel: m.gen, cwd: m.cwd}
+	for _, p := range whole {
+		t := m.totals
+		jobs = append(jobs, &job{path: p, total: true, run: func(stop *atomic.Bool, seen *atomic.Int64) { t.count(p, stop, seen) }})
+	}
+	s := &scan{sel: m.gen, cwd: m.cwd, started: started}
 	m.scan = s
 	go func() {
 		for _, j := range jobs {
 			if s.stop.Load() {
 				break
 			}
-			j.started = time.Now()
 			s.current.Store(j)
 			j.run(&s.stop, &s.seen)
 		}
@@ -299,6 +333,10 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.asking {
 			return m.answer(msg.String())
 		}
+		if m.helping {
+			m.helping = false // any key closes it
+			return m, nil
+		}
 		switch {
 		case key.Matches(msg, keys.Quit):
 			// Enter must not throw work away by default.
@@ -315,6 +353,12 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.ensureCursorVisible()
 				m.refreshWhy()
 			}
+		case key.Matches(msg, keys.Top):
+			m.pageBy(-m.rowCount())
+			m.refreshWhy()
+		case key.Matches(msg, keys.Bottom):
+			m.pageBy(m.rowCount())
+			m.refreshWhy()
 		case key.Matches(msg, keys.PageUp):
 			m.pageBy(-m.listHeight())
 			m.refreshWhy()
@@ -341,14 +385,22 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !m.onParentRow() {
 				m.apply(func(n *tree.Node) (string, error) { return m.sel.Untick(n.Path) })
 			}
+		case key.Matches(msg, keys.Help):
+			m.helping = true
+		case key.Matches(msg, keys.Refresh):
+			m.refresh()
+		case key.Matches(msg, keys.Total):
+			m.showAll = !m.showAll
+			m.gen++ // restart the scan with or without the totals
 		case key.Matches(msg, keys.Sort):
 			if m.sort == sortByName {
 				m.sort = sortBySize
-				m.status = "sort: size"
+				m.status = "sort: size (as counted so far)"
 			} else {
 				m.sort = sortByName
 				m.status = "sort: name"
 			}
+			m.resort()
 			m.cursor = m.parentOffset()
 			m.scroll = 0
 			m.ensureCursorVisible()
@@ -436,22 +488,34 @@ func (m *model) entries() []*tree.Node {
 	if m.cwd == nil {
 		return nil
 	}
-	kids := m.cwd.VisibleChildren()
-	return sortEntries(kids, m.sort)
+	if m.sort == sortBySize {
+		return m.order
+	}
+	return m.cwd.VisibleChildren()
 }
 
-func sortEntries(kids []*tree.Node, mode sortMode) []*tree.Node {
-	if len(kids) == 0 {
-		return kids
+// resort orders cwd by the sizes known now: totals if shown, else selected.
+func (m *model) resort() {
+	m.order = nil
+	if m.sort != sortBySize || m.cwd == nil {
+		return
 	}
-	out := make([]*tree.Node, len(kids))
-	copy(out, kids)
-	if mode == sortBySize {
-		sort.SliceStable(out, func(i, j int) bool {
-			return out[i].Size > out[j].Size
-		})
+	size := func(n *tree.Node) int64 {
+		if !n.IsDir {
+			if m.showAll || m.sel.Included(n.Path) {
+				return n.Size
+			}
+			return 0
+		}
+		if m.showAll {
+			b, _ := m.totals.get(n.Path)
+			return b
+		}
+		b, _, _ := m.sel.Size(n.Path)
+		return b
 	}
-	return out
+	m.order = slices.Clone(m.cwd.VisibleChildren())
+	slices.SortStableFunc(m.order, func(a, b *tree.Node) int { return cmp.Compare(size(b), size(a)) })
 }
 
 func (m *model) cursorNode() *tree.Node {
@@ -473,6 +537,7 @@ func (m *model) enterDir() {
 	}
 	_ = n.EnsureChildren()
 	m.cwd = n
+	m.resort()
 	m.cursor = m.parentOffset()
 	m.scroll = 0
 	if err := n.LoadErr(); err != nil {
@@ -490,6 +555,7 @@ func (m *model) leaveDir() {
 	parent := m.cwd.Parent
 	name := m.cwd.Name
 	m.cwd = parent
+	m.resort()
 	ents := m.entries()
 	m.cursor = m.parentOffset()
 	for i, e := range ents {
@@ -501,6 +567,47 @@ func (m *model) leaveDir() {
 	m.scroll = 0
 	m.ensureCursorVisible()
 	m.refreshWhy()
+}
+
+// refresh re-reads the disk and recounts, keeping the ticks and the place.
+func (m *model) refresh() {
+	var names []string
+	for n := m.cwd; n.Parent != nil; n = n.Parent {
+		names = append(names, n.Name)
+	}
+	at := ""
+	if n := m.cursorNode(); n != nil {
+		at = n.Name
+	}
+	root, err := tree.Root(m.cfg.RootPath)
+	if err != nil {
+		m.status = styleErr.Render(err.Error())
+		return
+	}
+	named := func(want string) func(*tree.Node) bool {
+		return func(n *tree.Node) bool { return n.Name == want }
+	}
+	cwd := root
+	for _, name := range slices.Backward(names) {
+		kids := cwd.VisibleChildren()
+		i := slices.IndexFunc(kids, named(name))
+		if i < 0 || !kids[i].IsDir {
+			break // gone; stop at what is left
+		}
+		cwd = kids[i]
+	}
+	_ = cwd.EnsureChildren()
+	m.root, m.cwd = root, cwd
+	m.sel.Refresh(m.cwd.Path)
+	m.totals.forget(m.cwd.Path)
+	m.gen++
+	m.resort()
+	m.cursor = min(m.cursor, max(0, m.rowCount()-1))
+	if i := slices.IndexFunc(m.entries(), named(at)); i >= 0 {
+		m.cursor = i + m.parentOffset()
+	}
+	m.ensureCursorVisible()
+	m.status = "recounted this folder and those above it"
 }
 
 // apply runs a selection change on the highlighted row.
@@ -578,7 +685,7 @@ func (m model) answer(k string) (tea.Model, tea.Cmd) {
 		exit, m.asking = m.onExit, false
 	case "n", "esc":
 		m.asking = false
-	case "left", "right", "tab", "shift+tab", "h", "l":
+	case "left", "right", "tab", "shift+tab":
 		m.onExit = !m.onExit
 	}
 	if !exit {
@@ -604,6 +711,22 @@ func (m model) popup() string {
 	return lipgloss.Place(max(m.width, lipgloss.Width(box)), m.listHeight(), lipgloss.Center, lipgloss.Center, box)
 }
 
+func (m model) helpBox() string {
+	lines := []string{
+		"↑ ↓       move            pgup pgdn  page",
+		"home end  top, bottom",
+		"→ enter   open folder     ← bksp     up a folder",
+		"space     tick or untick  i x        tick, untick",
+		"s w       save            q          quit (asks first)",
+		"t         total sizes     S          sort by name or size",
+		"r         recount here    h ?        this help",
+		"[x] all  [-] part  [ ] none  [?] counting  [#] locked",
+		"any key closes",
+	}
+	box := stylePopup.Align(lipgloss.Left).Render(strings.Join(lines, "\n"))
+	return lipgloss.Place(max(m.width, lipgloss.Width(box)), m.listHeight(), lipgloss.Center, lipgloss.Center, box)
+}
+
 func (m model) View() string {
 	if m.quitting {
 		return ""
@@ -624,9 +747,17 @@ func (m model) View() string {
 	if m.sel.Unsaved() {
 		unsaved = "  " + stylePartial.Render("● unsaved")
 	}
-	b.WriteString(fmt.Sprintf("%s  %s  %s%s\n", title, state, path, unsaved))
+	selected := ""
+	if bytes, atLeast, ok := m.sel.Size(m.cwd.Path); ok {
+		selected = "  selected " + atLeastSize(bytes, atLeast)
+	}
+	b.WriteString(fmt.Sprintf("%s  %s  %s%s%s\n", title, state, path, selected, unsaved))
 	b.WriteString(stylePath.Render(m.cfg.editing()) + "\n")
-	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
+	header := "───────selected"
+	if m.showAll {
+		header += "─────total"
+	}
+	b.WriteString(header + strings.Repeat("─", max(0, m.width-lipgloss.Width(header))) + "\n")
 
 	ents := m.entries()
 	rows := m.rowCount()
@@ -640,6 +771,8 @@ func (m model) View() string {
 
 	if m.asking {
 		b.WriteString(m.popup() + "\n")
+	} else if m.helping {
+		b.WriteString(m.helpBox() + "\n")
 	} else if rows == 0 {
 		msg := "(empty)"
 		if err := m.cwd.LoadErr(); err != nil {
@@ -650,10 +783,14 @@ func (m model) View() string {
 		for i := start; i < end; i++ {
 			var line string
 			if m.hasParentRow() && i == 0 {
-				line = "     " + fmt.Sprintf("  %8s  %s", "", styleDir.Render(".."))
+				pad := "          "
+				if m.showAll {
+					pad += "          "
+				}
+				line = "     " + pad + "  " + styleDir.Render("..")
 			} else {
 				n := ents[i-m.parentOffset()]
-				line = formatEntry(n, m.sel.State(n.Path, n.IsDir))
+				line = m.formatEntry(n)
 			}
 			if i == m.cursor {
 				line = styleCursor.Render(line)
@@ -663,9 +800,9 @@ func (m model) View() string {
 	}
 
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
-	help := "space toggle  i/x include/exclude  → open  ← up  pgup/pgdn  S sort  s save  q quit"
+	help := "space toggle  → open  ← up  t totals  r refresh  s save  ? help  q quit"
 	if m.cfg.ReadOnly {
-		help = "READ-ONLY  → open  ← up  pgup/pgdn  S sort  q quit"
+		help = "READ-ONLY  → open  ← up  t totals  r refresh  ? help  q quit"
 	}
 	b.WriteString(styleHelp.Render(help) + "\n")
 	b.WriteString(styleStatus.Render(m.status) + "\n")
@@ -673,10 +810,11 @@ func (m model) View() string {
 	return b.String()
 }
 
-func formatEntry(n *tree.Node, st selection.State) string {
-	sym := symbol(st)
-	size := formatSize(n.Size)
+// formatEntry draws a row: box, selected size, total size if shown, name.
+func (m model) formatEntry(n *tree.Node) string {
+	st := m.sel.State(n.Path, n.IsDir)
 	name := n.Name
+	selected, total := "-", formatSize(n.Size)
 	switch {
 	case n.IsSymlink:
 		tgt := n.LinkTarget
@@ -684,11 +822,35 @@ func formatEntry(n *tree.Node, st selection.State) string {
 			tgt = "?"
 		}
 		name = styleLink.Render(name + " → " + tgt)
-		size = "symlink"
+		total = "symlink"
 	case n.IsDir:
 		name = styleDir.Render(name + "/")
+		bytes, atLeast, ok := m.sel.Size(n.Path)
+		switch {
+		case !ok:
+			selected = "…"
+		case st.Coverage != selection.None:
+			selected = atLeastSize(bytes, atLeast)
+		}
+		total = "…"
+		if b, ok := m.totals.get(n.Path); ok {
+			total = formatSize(b)
+		}
+	case st.Coverage == selection.Full:
+		selected = formatSize(n.Size)
 	}
-	return fmt.Sprintf("  %s  %8s  %s", sym, size, name)
+	cols := fmt.Sprintf("%8s", selected)
+	if m.showAll {
+		cols += fmt.Sprintf("  %8s", total)
+	}
+	return fmt.Sprintf("  %s  %s  %s", symbol(st), cols, name)
+}
+
+func atLeastSize(n int64, atLeast bool) string {
+	if atLeast {
+		return "≥" + formatSize(n)
+	}
+	return formatSize(n)
 }
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -701,7 +863,7 @@ func (m model) progress() string {
 		return ""
 	}
 	j := s.current.Load()
-	if j == nil || time.Since(j.started) < 200*time.Millisecond {
+	if j == nil || time.Since(s.started) < 200*time.Millisecond {
 		return ""
 	}
 	name, err := filepath.Rel(m.cfg.RootPath, j.path)
@@ -712,8 +874,12 @@ func (m model) progress() string {
 	if m.queued == 1 {
 		folders = "folder"
 	}
-	return fmt.Sprintf("%s scanning %s/ · %d items checked · %d %s to go",
-		spinner[m.frame%len(spinner)], name, s.seen.Load(), m.queued, folders)
+	doing := "scanning"
+	if j.total {
+		doing = "totalling"
+	}
+	return fmt.Sprintf("%s %s %s/ · %d items checked · %d %s to go",
+		spinner[m.frame%len(spinner)], doing, name, s.seen.Load(), m.queued, folders)
 }
 
 // symbol renders the checkbox: [?] whenever full or partial is not yet certain.

@@ -420,13 +420,13 @@ func (tm *Term) Select(name string) {
 	tm.s.t.Helper()
 	row := regexp.MustCompile(`\s` + regexp.QuoteMeta(name) + `(/|\s|$)`)
 	for range 20 {
-		tm.Keys("k")
+		tm.Keys("Up")
 	}
 	for range 40 {
 		if row.MatchString(tm.cursorRow()) {
 			return
 		}
-		tm.Keys("j")
+		tm.Keys("Down")
 	}
 	tm.s.t.Fatalf("row %q not found:\n%s", name, tm.capture())
 }

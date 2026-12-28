@@ -42,20 +42,27 @@ type rules struct {
 	blocked  map[string]string
 
 	mu    sync.Mutex
-	cache map[string]Coverage
+	cache map[string]entry
 }
 
-func (r *rules) cached(path string) (Coverage, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	c, ok := r.cache[path]
-	return c, ok
+// entry is what a scan knows about a directory.
+type entry struct {
+	cov   Coverage // may be Partial before the walk is done
+	bytes int64    // size of the files restic would back up
+	short bool     // something was unreadable, so bytes is a minimum
+	done  bool
 }
 
-func (r *rules) store(path string, c Coverage) {
+func (r *rules) cached(path string) entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.cache[path] = c
+	return r.cache[path]
+}
+
+func (r *rules) store(path string, e entry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cache[path] = e
 }
 
 // blocks returns why nothing found inside dir is backed up, or "". It is asked
@@ -130,17 +137,33 @@ func (r *rules) isMarkerFile(path, marker string) bool {
 	return filepath.Base(path) == marker && r.markers.Detect(filepath.Dir(path)) == marker
 }
 
-// scan determines a directory's coverage, stopping as soon as it is partial.
-// admitted says whether restic descends into dir as part of a target.
-func (r *rules) scan(dir string, admitted bool, stop *atomic.Bool, seen *atomic.Int64) Coverage {
-	if c, ok := r.cached(dir); ok {
-		return c
+// scan determines a directory's coverage and the size of what is backed up in
+// it. admitted says whether restic descends into dir as part of a target.
+// partial is called as soon as dir turns out to be partly backed up, so the
+// boxes above need not wait for the sizes.
+func (r *rules) scan(dir string, admitted bool, stop *atomic.Bool, seen *atomic.Int64, partial func()) entry {
+	if e := r.cached(dir); e.done {
+		return e
 	}
 	var in, out, unknown bool
+	res := entry{done: true}
+	// Where nothing can be included there is no size to add up.
+	deep := admitted || r.below[dir]
+	told := false
+	mixed := func() {
+		if told {
+			return
+		}
+		told = true
+		r.store(dir, entry{cov: Partial})
+		if partial != nil {
+			partial()
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	switch {
 	case err != nil:
-		unknown = admitted || r.below[dir]
+		unknown, res.short = deep, deep
 		out = !unknown
 	case len(entries) == 0:
 		in, out = admitted, !admitted
@@ -155,7 +178,7 @@ func (r *rules) scan(dir string, admitted bool, stop *atomic.Bool, seen *atomic.
 		below := r.below[dir]
 		for _, e := range entries {
 			if stop.Load() {
-				return Unknown
+				return entry{}
 			}
 			seen.Add(1)
 			p := ""
@@ -169,9 +192,13 @@ func (r *rules) scan(dir string, admitted bool, stop *atomic.Bool, seen *atomic.
 				a := isTarget || (admitted && blocked == "" && !excluded(e.Name()))
 				switch {
 				case blocked != "" && !isTarget && e.Name() == blocked:
-					continue // kept by restic, but says nothing about the rest
+					res.bytes += fileSize(e) // kept by restic, but says nothing about the rest
+					continue
 				case e.IsDir():
-					switch r.scan(p, a, stop, seen) {
+					sub := r.scan(p, a, stop, seen, mixed)
+					res.bytes += sub.bytes
+					res.short = res.short || sub.short
+					switch sub.cov {
 					case Full:
 						in = true
 					case None:
@@ -183,29 +210,46 @@ func (r *rules) scan(dir string, admitted bool, stop *atomic.Bool, seen *atomic.
 					}
 				case a:
 					in = true
+					res.bytes += fileSize(e)
 				default:
 					out = true
 				}
 			}
 			if in && out {
+				mixed()
+			}
+			if !deep && out {
 				break
 			}
 		}
 	}
 	if stop.Load() {
-		return Unknown
+		return entry{}
 	}
-	c := None
 	switch {
 	case in && out:
-		c = Partial
+		res.cov = Partial
 	case unknown:
-		c = Unknown
+		res.cov = Unknown
 	case in:
-		c = Full
+		res.cov = Full
+	default:
+		res.cov = None
 	}
-	r.store(dir, c)
-	return c
+	r.store(dir, res)
+	return res
+}
+
+// fileSize is the size of a regular file; links and devices count as nothing.
+func fileSize(e os.DirEntry) int64 {
+	if !e.Type().IsRegular() {
+		return 0
+	}
+	info, err := e.Info()
+	if err != nil {
+		return 0
+	}
+	return info.Size()
 }
 
 // related reports whether a is b, or one contains the other.

@@ -161,6 +161,30 @@ restic is also invoked with `--json` so its status objects appear as `data`.
 Repo location/password are passed to restic via **environment variables**
 (`RESTIC_REPOSITORY`, `RESTIC_PASSWORD` / `RESTIC_PASSWORD_FILE`), never argv.
 
+### Sizes
+
+The **selected** column is the size of the files restic would back up from each
+row, and the top line the sum for the folder you are in. It is size on disk:
+restic deduplicates and compresses, so the repository grows by less. `t` adds a
+**total** column with whole folder sizes, which means reading everything, so it
+is off until asked for. Sorting by size (`S`) uses what has been counted so far.
+
+| Key | Does |
+|-----|------|
+| `↑` `↓` | move |
+| PgUp / PgDn | page |
+| Home / End | top / bottom of the list |
+| `→` or Enter | open a folder |
+| `←` or Backspace | up a folder |
+| Space | tick or untick |
+| `i` / `x` | tick / untick |
+| `S` | sort by name or size |
+| `t` | show total sizes for every folder listed |
+| `r` | recount this folder and those above it, keeping ticks |
+| `s` or `w` | save |
+| `h` or `?` | key list |
+| `q` or Ctrl+C | quit (asks first) |
+
 ### Saving and quitting
 
 In both tree editors `s` (or `w`) saves and keeps the editor open. `q` asks

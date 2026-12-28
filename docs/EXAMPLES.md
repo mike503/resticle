@@ -69,7 +69,8 @@ resticle excludes -f ./excludes.txt /
 ```
 
 Useful keys: `space` toggle, `i` include, `x` exclude, `→`/`enter` open,
-`←` up, PgUp/PgDn, `S` sort, `s` (or `w`) save, `q` quit. Saving keeps the editor
+`←` up, PgUp/PgDn, Home/End, `S` sort, `t` total sizes, `r` recount, `h` help, `s` (or
+`w`) save, `q` quit. Saving keeps the editor
 open; `q` asks before leaving, and warns if there are unsaved changes. The status line says why
 the highlighted row is in or out (glob, `.nobackup`, path, parent, or `!`).
 
