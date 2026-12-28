@@ -101,7 +101,7 @@ var treeScenarios = []scenario{
 	},
 	{
 		group: "Tree editor", title: "Quit without saving", needs: "tmux",
-		what: "q asks first; confirming leaves the file exactly as it was.",
+		what: "q asks first; choosing Exit without saving leaves the file exactly as it was.",
 		why:  "You can explore safely.",
 		run: func(s *S) {
 			s.Files("data/a/f")
@@ -118,7 +118,7 @@ var treeScenarios = []scenario{
 	},
 	{
 		group: "Tree editor", title: "Saving keeps the editor open; q asks only about unsaved changes", needs: "tmux",
-		what: "s (or w) saves and you stay where you were. q, Ctrl+C and Ctrl+X leave at once when nothing is unsaved. Otherwise they ask \"Exit without saving?\", and Enter defaults to Cancel.",
+		what: "s (or w) saves and you stay where you were. q and Ctrl+C leave at once when nothing is unsaved. Otherwise they offer Save and exit (the default), Exit without saving, and Cancel.",
 		why:  "No work lost to a stray key, and no needless question.",
 		run: func(s *S) {
 			s.Files("data/a/f", "data/b/f")
@@ -134,15 +134,16 @@ var treeScenarios = []scenario{
 			tm.Select("b")
 			tm.Keys("Space", "q")
 			screen = tm.Screen("q with an unsaved tick")
-			s.Has("screen", screen, "Exit without saving?")
-			tm.Keys("Enter")
-			screen = tm.Screen("Enter chose Cancel")
+			s.Has("screen", screen, "[ Save and exit ]")
+			tm.Keys("Escape")
+			screen = tm.Screen("Escape cancels")
 			s.Has("screen", screen, "unsaved")
-			s.Lacks("screen", screen, "Exit without saving?")
-			tm.Quit()
+			s.Lacks("screen", screen, "Save and exit")
+			tm.Keys("q", "Enter")
+			tm.Exited()
 			body := s.Show("excludes.txt")
-			s.Check("only the saved tick was written", body == "$WORK/data/a\n", body)
-			for _, k := range []string{"q", "C-c", "C-x"} {
+			s.Check("both ticks were written", body == "$WORK/data/a\n$WORK/data/b\n", body)
+			for _, k := range []string{"q", "C-c"} {
 				again := s.Terminal("excludes", "data")
 				again.Ready()
 				again.Keys(k)

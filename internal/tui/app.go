@@ -69,7 +69,7 @@ type model struct {
 	showAll  bool         // the total column is on
 	helping  bool         // the key list is open
 	asking   bool         // the exit popup is open
-	onExit   bool         // its Exit button is highlighted
+	choice   int          // its highlighted button
 }
 
 // scan is a background coverage walk over the directories on screen, in turn.
@@ -143,7 +143,7 @@ func defaultKeys() keyMap {
 		Bottom:   key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "bottom")),
 		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
 		Help:     key.NewBinding(key.WithKeys("?", "h"), key.WithHelp("h/?", "help")),
-		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c", "ctrl+x"), key.WithHelp("q", "quit")),
+		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 		Include:  key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
 		Exclude:  key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "exclude")),
 	}
@@ -342,8 +342,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !m.sel.Unsaved() {
 				return m.exit()
 			}
-			// Enter must not throw work away by default.
-			m.asking, m.onExit = true, false
+			m.asking, m.choice = true, exitSave
 		case key.Matches(msg, keys.Up):
 			if m.cursor > 0 {
 				m.cursor--
@@ -651,10 +650,11 @@ func (m *model) refreshWhy() {
 	m.status = fmt.Sprintf("%s  %s", n.Name, m.sel.Explain(n.Path))
 }
 
-func (m *model) save() {
+// save writes the files and reports whether that worked.
+func (m *model) save() bool {
 	if m.cfg.ReadOnly {
 		m.status = styleErr.Render("read-only — not saving")
-		return
+		return false
 	}
 	wrote, err := m.sel.Save()
 	for _, path := range wrote {
@@ -664,37 +664,55 @@ func (m *model) save() {
 	}
 	if err != nil {
 		m.status = styleErr.Render(err.Error())
-		return
+		return false
 	}
 	m.result.Saved = true
 	if len(wrote) == 0 {
 		m.status = "no changes to save"
-		return
+		return true
 	}
 	names := make([]string, len(wrote))
 	for i, path := range wrote {
 		names[i] = filepath.Base(path)
 	}
 	m.status = "saved " + strings.Join(names, " and ")
+	return true
 }
+
+// The exit popup's buttons, in the order shown.
+const (
+	exitSave = iota
+	exitDiscard
+	exitCancel
+)
+
+var exitButtons = []string{"Save and exit", "Exit without saving", "Cancel"}
 
 // answer handles a key while the exit popup is open.
 func (m model) answer(k string) (tea.Model, tea.Cmd) {
-	exit := false
+	n := len(exitButtons)
 	switch k {
-	case "y", "ctrl+c", "ctrl+x":
-		exit = true
-	case "enter", " ":
-		exit, m.asking = m.onExit, false
-	case "n", "esc":
+	case "left", "shift+tab":
+		m.choice = (m.choice + n - 1) % n
+	case "right", "tab":
+		m.choice = (m.choice + 1) % n
+	case "esc":
 		m.asking = false
-	case "left", "right", "tab", "shift+tab":
-		m.onExit = !m.onExit
+	case "ctrl+c":
+		return m.exit()
+	case "enter", " ":
+		m.asking = false
+		switch m.choice {
+		case exitDiscard:
+			return m.exit()
+		case exitSave:
+			// A failed save stays open with the error showing.
+			if m.save() {
+				return m.exit()
+			}
+		}
 	}
-	if !exit {
-		return m, nil
-	}
-	return m.exit()
+	return m, nil
 }
 
 func (m model) exit() (tea.Model, tea.Cmd) {
@@ -704,14 +722,15 @@ func (m model) exit() (tea.Model, tea.Cmd) {
 }
 
 func (m model) popup() string {
-	question, leave := "Exit without saving?", "Exit without saving"
-	yes, no := "  "+leave+"  ", "  Cancel  "
-	if m.onExit {
-		yes = styleCursor.Render("[ " + leave + " ]")
-	} else {
-		no = styleCursor.Render("[ Cancel ]")
+	buttons := make([]string, len(exitButtons))
+	for i, label := range exitButtons {
+		if i == m.choice {
+			buttons[i] = styleCursor.Render("[ " + label + " ]")
+		} else {
+			buttons[i] = "  " + label + "  "
+		}
 	}
-	box := stylePopup.Render(question + "\n\n" + yes + "   " + no)
+	box := stylePopup.Render("You have unsaved changes.\n\n" + strings.Join(buttons, " "))
 	return lipgloss.Place(max(m.width, lipgloss.Width(box)), m.listHeight(), lipgloss.Center, lipgloss.Center, box)
 }
 

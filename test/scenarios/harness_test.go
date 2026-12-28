@@ -457,7 +457,7 @@ func (tm *Term) Row(screen, name, symbol string) {
 	tm.s.Check(fmt.Sprintf("%s is shown as %s", name, symbol), got == symbol, got)
 }
 
-// Quit presses q, confirming the popup if there are unsaved changes.
+// Quit presses q, discarding any unsaved changes at the popup.
 func (tm *Term) Quit() {
 	tm.s.t.Helper()
 	tm.Keys("q")
@@ -465,7 +465,7 @@ func (tm *Term) Quit() {
 		return strings.Contains(sc, "Exit without") || !strings.Contains(sc, "q quit")
 	})
 	if strings.Contains(sc, "Exit without") {
-		tm.Keys("y")
+		tm.Keys("Right", "Enter")
 		tm.Exited()
 	}
 }
