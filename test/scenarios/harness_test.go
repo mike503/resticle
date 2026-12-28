@@ -457,13 +457,17 @@ func (tm *Term) Row(screen, name, symbol string) {
 	tm.s.Check(fmt.Sprintf("%s is shown as %s", name, symbol), got == symbol, got)
 }
 
-// Quit presses q and confirms the popup.
+// Quit presses q, confirming the popup if there are unsaved changes.
 func (tm *Term) Quit() {
 	tm.s.t.Helper()
 	tm.Keys("q")
-	tm.Wait("the exit question", func(sc string) bool { return strings.Contains(sc, "Exit ") })
-	tm.Keys("y")
-	tm.Exited()
+	sc := tm.Wait("the exit question or the exit", func(sc string) bool {
+		return strings.Contains(sc, "Exit without") || !strings.Contains(sc, "q quit")
+	})
+	if strings.Contains(sc, "Exit without") {
+		tm.Keys("y")
+		tm.Exited()
+	}
 }
 
 // Save presses s and waits for the confirmation.

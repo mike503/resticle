@@ -143,7 +143,7 @@ func defaultKeys() keyMap {
 		Bottom:   key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "bottom")),
 		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
 		Help:     key.NewBinding(key.WithKeys("?", "h"), key.WithHelp("h/?", "help")),
-		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c", "ctrl+x"), key.WithHelp("q", "quit")),
 		Include:  key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
 		Exclude:  key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "exclude")),
 	}
@@ -339,8 +339,11 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch {
 		case key.Matches(msg, keys.Quit):
+			if !m.sel.Unsaved() {
+				return m.exit()
+			}
 			// Enter must not throw work away by default.
-			m.asking, m.onExit = true, !m.sel.Unsaved()
+			m.asking, m.onExit = true, false
 		case key.Matches(msg, keys.Up):
 			if m.cursor > 0 {
 				m.cursor--
@@ -679,7 +682,7 @@ func (m *model) save() {
 func (m model) answer(k string) (tea.Model, tea.Cmd) {
 	exit := false
 	switch k {
-	case "y", "ctrl+c":
+	case "y", "ctrl+c", "ctrl+x":
 		exit = true
 	case "enter", " ":
 		exit, m.asking = m.onExit, false
@@ -691,16 +694,17 @@ func (m model) answer(k string) (tea.Model, tea.Cmd) {
 	if !exit {
 		return m, nil
 	}
+	return m.exit()
+}
+
+func (m model) exit() (tea.Model, tea.Cmd) {
 	m.quitting = true
 	m.result.Aborted = !m.result.Saved || m.sel.Unsaved()
 	return m, tea.Quit
 }
 
 func (m model) popup() string {
-	question, leave := "Exit application?", "Exit"
-	if m.sel.Unsaved() {
-		question, leave = "Exit without saving?", "Exit without saving"
-	}
+	question, leave := "Exit without saving?", "Exit without saving"
 	yes, no := "  "+leave+"  ", "  Cancel  "
 	if m.onExit {
 		yes = styleCursor.Render("[ " + leave + " ]")
@@ -717,7 +721,7 @@ func (m model) helpBox() string {
 		"home end  top, bottom",
 		"→ enter   open folder     ← bksp     up a folder",
 		"space     tick or untick  i x        tick, untick",
-		"s w       save            q          quit (asks first)",
+		"s w       save            q          quit",
 		"t         total sizes     S          sort by name or size",
 		"r         recount here    h ?        this help",
 		"[x] all  [-] part  [ ] none  [?] counting  [#] locked",

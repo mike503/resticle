@@ -208,7 +208,7 @@ is off until asked for. Sorting by size (`S`) uses what has been counted so far.
 | `r` | recount this folder and those above it, keeping ticks |
 | `s` or `w` | save |
 | `h` or `?` | key list |
-| `q` or Ctrl+C | quit (asks first) |
+| `q`, Ctrl+C or Ctrl+X | quit |
 
 ### Removing a path from snapshots
 
@@ -227,8 +227,9 @@ path listed by name is backed up despite excludes: remove that line too.
 
 ### Saving and quitting
 
-In both tree editors `s` (or `w`) saves and keeps the editor open. `q` asks
-before leaving; with unsaved changes it asks "Exit without saving?".
+In both tree editors `s` (or `w`) saves and keeps the editor open. `q`, Ctrl+C
+and Ctrl+X leave at once; with unsaved changes they first ask "Exit without
+saving?".
 
 ### Excludes TUI
 

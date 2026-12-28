@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- In the tree editors `q` and Ctrl+C quit at once when nothing is unsaved, and
+  Ctrl+X quits too.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added
