@@ -180,7 +180,7 @@ func (s *S) Write(rel, body string) {
 // Config writes config.yml with one local repository plus extra settings.
 func (s *S) Config(extra string) {
 	s.t.Helper()
-	s.Write("config.yml", "hostname: testhost\nrestic:\n  auto_update: false\n"+
+	s.Write("config.yml", "hostname: testhost\nresticle:\n  auto_update: false\nrestic:\n  auto_update: false\n"+
 		"repositories:\n  main:\n    location: $WORK/repo\n    password: demo-password\n"+extra)
 	s.Show("config.yml")
 }

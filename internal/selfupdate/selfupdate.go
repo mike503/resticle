@@ -76,6 +76,7 @@ func Newer(a, b string) bool {
 // /latest redirect, which unlike the API has no low anonymous rate limit.
 func (u *Updater) Latest() (string, error) {
 	c := *u.Client
+	c.Timeout = 15 * time.Second // a backup waits on this
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := c.Get(u.Base + "/latest")
 	if err != nil {

@@ -17,6 +17,10 @@
 # hostname: homelab             # default: machine hostname
 # output: plain                 # or json — also RESTICLE_OUTPUT / --output
 
+# resticle:
+#   auto_update: true           # default; backup installs new resticle releases
+#   check_interval: 24h         # default
+
 restic:
   # path: /usr/local/bin/restic # default: "restic" on $PATH
   # auto_update: true           # default; set false to skip self-update + warnings

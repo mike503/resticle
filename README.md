@@ -35,7 +35,19 @@ resticle self-update      # install it
 
 It downloads the release binary for your OS and CPU, checks its sha256 and
 replaces the running one, so it needs write access to that folder. It only works
-on release builds. The container image is updated by pulling a new one.
+on release builds.
+
+`resticle backup` also does this by itself, after the backup, looking at most
+once a day. A failed update only warns. To turn it off or look less often:
+
+```yaml
+resticle:
+  auto_update: false       # default true
+  check_interval: 168h     # default 24h
+```
+
+The container image never updates itself: pull a new image and recreate the
+container.
 
 ## Docker
 

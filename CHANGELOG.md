@@ -11,6 +11,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - `resticle self-update` installs the latest GitHub release after checking its
   sha256 (`-n` only checks). The container image refuses; pull a new one.
+- `resticle backup` installs new releases itself, checking once a day
+  (`resticle.auto_update`, default true; `resticle.check_interval`).
 
 ## [0.5.0] - 2026-12-28
 

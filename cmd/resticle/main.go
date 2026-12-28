@@ -965,13 +965,17 @@ func cmdBackup(configFlag string, mode output.Mode, args []string) int {
 	if err != nil {
 		return cmdErr(mode, err.Error())
 	}
-	return resticx.Backup(cfg, resticx.BackupOptions{
+	code := resticx.Backup(cfg, resticx.BackupOptions{
 		ListFiles: listFiles,
 		Repo:      repo,
 		DryRun:    dryRun,
 		Verbose:   dryRun && !mode.IsJSON(),
 		Mode:      mode,
 	})
+	if !dryRun {
+		autoUpdate(cfg)
+	}
+	return code
 }
 
 func cmdInit(configFlag string, mode output.Mode, args []string) int {

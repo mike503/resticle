@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mike503/resticle/internal/config"
 	"github.com/mike503/resticle/internal/output"
 	"github.com/mike503/resticle/internal/selfupdate"
 )
@@ -31,11 +32,8 @@ func cmdSelfUpdate(mode output.Mode, args []string) int {
 		}
 	}
 
-	if os.Getenv("RESTICLE_CONTAINER") != "" {
-		return cmdErr(mode, "self-update: this is the container image; pull a newer image and recreate the container")
-	}
-	if _, ok := selfupdate.Parse(Version); !ok {
-		return cmdErr(mode, fmt.Sprintf("self-update: %s is not a release build; download one from %s", Version, selfupdate.Releases))
+	if why := selfupdate.Supported(Version); why != "" {
+		return cmdErr(mode, "self-update: "+why)
 	}
 
 	u := selfupdate.New()
@@ -46,10 +44,7 @@ func cmdSelfUpdate(mode output.Mode, args []string) int {
 	available := selfupdate.Newer(latest, Version)
 	updated := false
 	if available && !dryRun {
-		exe, err := os.Executable()
-		if err == nil {
-			exe, err = filepath.EvalSymlinks(exe)
-		}
+		exe, err := selfupdate.Executable()
 		if err == nil {
 			err = u.Install(latest, exe)
 		}
@@ -79,6 +74,26 @@ func cmdSelfUpdate(mode output.Mode, args []string) int {
 	return 0
 }
 
+// autoUpdate runs after a backup. It only warns: an update problem must not
+// change the backup's exit code.
+func autoUpdate(cfg *config.Config) {
+	if !cfg.Resticle.AutoUpdateEnabled() {
+		return
+	}
+	exe, err := selfupdate.Executable()
+	var installed string
+	if err == nil {
+		stamp := filepath.Join(cfg.Dir, ".resticle-self-update")
+		installed, err = selfupdate.New().Auto(Version, exe, stamp, cfg.Resticle.Interval())
+	}
+	switch {
+	case err != nil:
+		output.Warnf("resticle: self-update skipped: %v (set resticle.auto_update: false to stop checking)\n", err)
+	case installed != "":
+		output.Warnf("resticle: updated %s -> %s\n", Version, installed)
+	}
+}
+
 func selfUpdateHelp() string {
 	return `resticle self-update — replace this binary with the latest GitHub release
 
@@ -86,8 +101,11 @@ Usage:
   resticle self-update [flags]
 
 Downloads the release for this OS and CPU, checks its sha256 and replaces the
-running binary. It needs write access to the binary's folder. It never runs on
-its own, and does not update restic.
+running binary. It needs write access to the binary's folder. It does not
+update restic.
+
+backup also does this itself, at most once a day; turn that off with
+resticle.auto_update: false in config.yml.
 
 Flags:
   -n, --dry-run       only say whether a newer release exists

@@ -65,7 +65,7 @@ var backupScenarios = []scenario{
 		run: func(s *S) {
 			s.Files("data/a")
 			s.Init()
-			s.Write("config.yml", "restic:\n  auto_update: false\nrepositories:\n  main:\n    location: $WORK/repo\n    password: wrong\nsources:\n  - $WORK/data\n")
+			s.Write("config.yml", "resticle:\n  auto_update: false\nrestic:\n  auto_update: false\nrepositories:\n  main:\n    location: $WORK/repo\n    password: wrong\nsources:\n  - $WORK/data\n")
 			s.Show("config.yml")
 			out, code := s.Run("backup")
 			s.Exit(code, 12)
@@ -78,7 +78,7 @@ var backupScenarios = []scenario{
 		why:  "A local copy and an offsite copy from one command.",
 		run: func(s *S) {
 			s.Files("data/a")
-			s.Write("config.yml", "restic:\n  auto_update: false\nrepositories:\n  local:\n    location: $WORK/repo\n    password: demo-password\n  offsite:\n    location: $WORK/repo2\n    password: demo-password\nsources:\n  - $WORK/data\n")
+			s.Write("config.yml", "resticle:\n  auto_update: false\nrestic:\n  auto_update: false\nrepositories:\n  local:\n    location: $WORK/repo\n    password: demo-password\n  offsite:\n    location: $WORK/repo2\n    password: demo-password\nsources:\n  - $WORK/data\n")
 			s.Show("config.yml")
 			_, code := s.Run("init")
 			s.Exit(code, 0)

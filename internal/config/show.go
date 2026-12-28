@@ -37,6 +37,10 @@ func (c *Config) Redacted() map[string]any {
 			"path":        c.ResticBinary(),
 			"auto_update": c.Restic.AutoUpdateEnabled(),
 		},
+		"resticle": map[string]any{
+			"auto_update":    c.Resticle.AutoUpdateEnabled(),
+			"check_interval": c.Resticle.Interval().String(),
+		},
 		"repositories": repos,
 		"sources":      c.Sources,
 		"mode":         c.Mode,
@@ -72,6 +76,8 @@ func (c *Config) FormatPlain() string {
 	fmt.Fprintf(&b, "exclude.present: %s\n", strings.Join(c.Exclude.Present, ", "))
 	fmt.Fprintf(&b, "restic.path: %s\n", c.ResticBinary())
 	fmt.Fprintf(&b, "restic.auto_update: %v\n", c.Restic.AutoUpdateEnabled())
+	fmt.Fprintf(&b, "resticle.auto_update: %v\n", c.Resticle.AutoUpdateEnabled())
+	fmt.Fprintf(&b, "resticle.check_interval: %s\n", c.Resticle.Interval())
 	fmt.Fprintf(&b, "sources:\n")
 	for _, s := range c.Sources {
 		fmt.Fprintf(&b, "  - %s\n", s)

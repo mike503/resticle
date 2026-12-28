@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -31,6 +32,7 @@ type Config struct {
 	Hostname     string                `yaml:"hostname"`
 	Output       string                `yaml:"output"` // "plain" (default) or "json"
 	Restic       Restic                `yaml:"restic"`
+	Resticle     Resticle              `yaml:"resticle"`
 	Repositories map[string]Repository `yaml:"repositories"`
 	Sources      []string              `yaml:"sources"`
 	Backup       Backup                `yaml:"backup"`
@@ -66,6 +68,26 @@ type Exclude struct {
 type Restic struct {
 	Path       string `yaml:"path"`
 	AutoUpdate *bool  `yaml:"auto_update"` // nil => true
+}
+
+// Resticle configures resticle's own updates.
+type Resticle struct {
+	AutoUpdate *bool `yaml:"auto_update"` // nil => true
+	// CheckInterval is how often to look for a release (Go duration, default 24h).
+	CheckInterval string `yaml:"check_interval"`
+}
+
+// AutoUpdateEnabled defaults to true when unset.
+func (r Resticle) AutoUpdateEnabled() bool {
+	return r.AutoUpdate == nil || *r.AutoUpdate
+}
+
+// Interval is the parsed check_interval; Load has validated it.
+func (r Resticle) Interval() time.Duration {
+	if d, err := time.ParseDuration(r.CheckInterval); err == nil {
+		return d
+	}
+	return 24 * time.Hour
 }
 
 type Repository struct {
@@ -135,6 +157,11 @@ func (c *Config) resolve() error {
 	}
 	if c.Mode == ModeExclude && c.Include.File != "" {
 		return fmt.Errorf("include is set but mode is not %q", ModeInclude)
+	}
+	if v := c.Resticle.CheckInterval; v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			return fmt.Errorf("resticle.check_interval: want a duration such as 24h, got %q", v)
+		}
 	}
 	if c.Include.File == "" {
 		c.Include.File = defaultIncl
