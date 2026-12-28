@@ -7,6 +7,26 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+### Added
+
+- `resticle backup -v` (`--verbose`) lists every file, for one-off checks such
+  as `resticle backup -n -v`.
+
+### Changed
+
+- Saving in the tree editors (`s` or `w`) no longer quits. A save with no
+  changes writes nothing.
+- `q` asks before leaving, with "Exit without saving?" when there are unsaved
+  changes.
+
+### Fixed
+
+- Scanning large trees is faster and uses less CPU, the cursor stays
+  responsive inside folders with thousands of entries, and many small folders
+  no longer resolve one per tenth of a second.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
@@ -74,7 +94,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 - `--json` and `--plain` are rejected; use `--output`.
 
-[Unreleased]: https://github.com/mike503/resticle/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mike503/resticle/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/mike503/resticle/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mike503/resticle/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mike503/resticle/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mike503/resticle/releases/tag/v0.1.0

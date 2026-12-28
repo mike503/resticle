@@ -38,9 +38,12 @@ type Selection struct {
 	include map[string]bool   // editable literal includes
 	fixed   map[string]string // wildcard or out-of-root matches -> line
 
-	excludeDirty, includeDirty bool
-	opaque                     bool // extra_args exclude things we cannot evaluate
-	r                          *rules
+	excludeDirty  bool            // exclude set has differed from the file since New
+	savedExclude  map[string]bool // as last read or written
+	savedInclude  map[string]bool
+	wroteExcludes bool
+	opaque        bool // extra_args exclude things we cannot evaluate
+	r             *rules
 }
 
 // State is how a path is shown.
@@ -85,6 +88,7 @@ func New(opt Options) *Selection {
 			s.opaque = true
 		}
 	}
+	s.savedExclude, s.savedInclude = maps.Clone(s.exclude), maps.Clone(s.include)
 	s.rebuild("")
 	return s
 }
@@ -107,6 +111,7 @@ func (s *Selection) rebuild(changed string) {
 	}
 	r := &rules{
 		verdicts: map[string]verdict{},
+		blocked:  map[string]string{},
 		include:  s.IncludeMode(),
 		matcher:  pattern.NewMatcher(patterns),
 		markers:  s.opt.Markers,
@@ -350,21 +355,27 @@ func (s *Selection) unexclude(path string) (top string, err error) {
 
 func (s *Selection) commit(exclude, include map[string]bool, changed string) {
 	s.excludeDirty = s.excludeDirty || !maps.Equal(exclude, s.exclude)
-	s.includeDirty = s.includeDirty || !maps.Equal(include, s.include)
 	s.rebuild(changed)
 }
 
-// Save writes the edited files and returns their paths.
+// Unsaved reports whether the ticks differ from what is on disk.
+func (s *Selection) Unsaved() bool {
+	return !maps.Equal(s.exclude, s.savedExclude) || s.IncludeMode() && !maps.Equal(s.include, s.savedInclude)
+}
+
+// Save writes the files that changed and returns their paths. In exclude mode
+// the first save always rewrites the exclude file.
 func (s *Selection) Save() ([]string, error) {
 	var wrote []string
-	if s.IncludeMode() && s.includeDirty {
+	if s.IncludeMode() && !maps.Equal(s.include, s.savedInclude) {
 		if err := s.opt.Includes.Save(s.Manages, s.include); err != nil {
 			return wrote, err
 		}
+		s.savedInclude = maps.Clone(s.include)
 		wrote = append(wrote, s.opt.Includes.Path)
 	}
-	// The excludes editor always rewrites its file on save.
-	if s.opt.Excludes != nil && (s.excludeDirty || !s.IncludeMode()) {
+	first := !s.IncludeMode() && !s.wroteExcludes
+	if s.opt.Excludes != nil && (first || !maps.Equal(s.exclude, s.savedExclude)) {
 		var lines []string
 		for p := range s.exclude {
 			lines = append(lines, pattern.EscapeLine(p))
@@ -372,6 +383,7 @@ func (s *Selection) Save() ([]string, error) {
 		if err := s.opt.Excludes.MergeSave(s.opt.Root, lines); err != nil {
 			return wrote, err
 		}
+		s.savedExclude, s.wroteExcludes = maps.Clone(s.exclude), true
 		wrote = append(wrote, s.opt.Excludes.Path)
 	}
 	return wrote, nil

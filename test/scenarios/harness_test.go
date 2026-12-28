@@ -451,6 +451,22 @@ func (tm *Term) Row(screen, name, symbol string) {
 	tm.s.Check(fmt.Sprintf("%s is shown as %s", name, symbol), got == symbol, got)
 }
 
+// Quit presses q and confirms the popup.
+func (tm *Term) Quit() {
+	tm.s.t.Helper()
+	tm.Keys("q")
+	tm.Wait("the exit question", func(sc string) bool { return strings.Contains(sc, "Exit ") })
+	tm.Keys("y")
+	tm.Exited()
+}
+
+// Save presses s and waits for the confirmation.
+func (tm *Term) Save() {
+	tm.s.t.Helper()
+	tm.Keys("s")
+	tm.Wait("the save", func(sc string) bool { return strings.Contains(sc, "saved ") })
+}
+
 // Exited waits for resticle itself to finish.
 func (tm *Term) Exited() {
 	tm.s.t.Helper()

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -63,16 +64,25 @@ type model struct {
 	scan     *scan // the one running scan, if any
 	queued   int   // directories on screen still waiting, including that one
 	frame    int   // spinner animation
+	asking   bool  // the exit popup is open
+	onExit   bool  // its Exit button is highlighted
 }
 
-// scan is a background coverage walk.
+// scan is a background coverage walk over the directories on screen, in turn.
 type scan struct {
-	path    string
-	sel     int // selection generation it was started for
-	started time.Time
+	sel     int        // selection generation it was started for
+	cwd     *tree.Node // directory it was started in
+	current atomic.Pointer[job]
 	stop    atomic.Bool
 	done    atomic.Bool
 	seen    atomic.Int64 // entries examined so far
+}
+
+// job is one directory of a scan.
+type job struct {
+	path    string
+	started time.Time
+	run     func(stop *atomic.Bool, seen *atomic.Int64)
 }
 
 var (
@@ -89,6 +99,7 @@ var (
 	styleLink    = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
 	styleBase    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 	styleRO      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
+	stylePopup   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 3).Align(lipgloss.Center)
 )
 
 type keyMap struct {
@@ -115,7 +126,7 @@ func defaultKeys() keyMap {
 		Enter:    key.NewBinding(key.WithKeys("enter", "right", "l"), key.WithHelp("→/enter", "open")),
 		Back:     key.NewBinding(key.WithKeys("left", "h", "backspace"), key.WithHelp("←/h", "up dir")),
 		Toggle:   key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "toggle")),
-		Save:     key.NewBinding(key.WithKeys("w", "s"), key.WithHelp("w", "write")),
+		Save:     key.NewBinding(key.WithKeys("s", "w"), key.WithHelp("s", "save")),
 		Sort:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/size")),
 		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 		Include:  key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "include")),
@@ -183,7 +194,7 @@ func startupStatus(cfg Config) string {
 		parts = append(parts, styleRO.Render("READ-ONLY"))
 	}
 	parts = append(parts, filepath.Base(cfg.editing()))
-	parts = append(parts, "w save · q quit")
+	parts = append(parts, "s save · q quit")
 	return strings.Join(parts, " · ")
 }
 
@@ -232,29 +243,46 @@ func (m *model) wanted() []string {
 	return out
 }
 
-// schedule keeps one scan running for the most relevant directory.
+// schedule keeps one scan running over what is on screen. It is restarted when
+// that changes, or the highlighted directory is one it has not reached.
 func (m *model) schedule() {
 	want := m.wanted()
 	unique := map[string]bool{}
+	var paths []string
 	for _, p := range want {
-		unique[p] = true
+		if !unique[p] {
+			unique[p] = true
+			paths = append(paths, p)
+		}
 	}
-	m.queued = len(unique)
+	m.queued = len(paths)
 	if s := m.scan; s != nil && !s.done.Load() {
-		if s.sel == m.gen && len(want) > 0 && s.path == want[0] {
+		n := m.cursorNode()
+		waiting := n != nil && n.IsDir && m.sel.NeedsScan(n.Path)
+		if j := s.current.Load(); s.sel == m.gen && s.cwd == m.cwd && (!waiting || j == nil || j.path == n.Path) {
 			return
 		}
 		s.stop.Store(true)
 	}
 	m.scan = nil
-	if len(want) == 0 {
+	if len(paths) == 0 {
 		return
 	}
-	s := &scan{path: want[0], sel: m.gen, started: time.Now()}
-	run := m.sel.Scan(s.path)
+	jobs := make([]*job, len(paths))
+	for i, p := range paths {
+		jobs[i] = &job{path: p, run: m.sel.Scan(p)}
+	}
+	s := &scan{sel: m.gen, cwd: m.cwd}
 	m.scan = s
 	go func() {
-		run(&s.stop, &s.seen)
+		for _, j := range jobs {
+			if s.stop.Load() {
+				break
+			}
+			j.started = time.Now()
+			s.current.Store(j)
+			j.run(&s.stop, &s.seen)
+		}
 		s.done.Store(true)
 	}()
 }
@@ -268,11 +296,13 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ensureCursorVisible()
 		return m, nil
 	case tea.KeyMsg:
+		if m.asking {
+			return m.answer(msg.String())
+		}
 		switch {
 		case key.Matches(msg, keys.Quit):
-			m.quitting = true
-			m.result.Aborted = !m.result.Saved
-			return m, tea.Quit
+			// Enter must not throw work away by default.
+			m.asking, m.onExit = true, !m.sel.Unsaved()
 		case key.Matches(msg, keys.Up):
 			if m.cursor > 0 {
 				m.cursor--
@@ -324,7 +354,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ensureCursorVisible()
 			m.refreshWhy()
 		case key.Matches(msg, keys.Save):
-			return m.saveAndMaybeQuit()
+			m.save()
 		}
 	}
 	return m, nil
@@ -511,21 +541,67 @@ func (m *model) refreshWhy() {
 	m.status = fmt.Sprintf("%s  %s", n.Name, m.sel.Explain(n.Path))
 }
 
-func (m model) saveAndMaybeQuit() (tea.Model, tea.Cmd) {
+func (m *model) save() {
 	if m.cfg.ReadOnly {
 		m.status = styleErr.Render("read-only — not saving")
-		return m, nil
+		return
 	}
 	wrote, err := m.sel.Save()
+	for _, path := range wrote {
+		if !slices.Contains(m.result.WroteTo, path) {
+			m.result.WroteTo = append(m.result.WroteTo, path)
+		}
+	}
 	if err != nil {
 		m.status = styleErr.Render(err.Error())
-		return m, nil
+		return
 	}
 	m.result.Saved = true
-	m.result.Aborted = false
-	m.result.WroteTo = wrote
+	if len(wrote) == 0 {
+		m.status = "no changes to save"
+		return
+	}
+	names := make([]string, len(wrote))
+	for i, path := range wrote {
+		names[i] = filepath.Base(path)
+	}
+	m.status = "saved " + strings.Join(names, " and ")
+}
+
+// answer handles a key while the exit popup is open.
+func (m model) answer(k string) (tea.Model, tea.Cmd) {
+	exit := false
+	switch k {
+	case "y", "ctrl+c":
+		exit = true
+	case "enter", " ":
+		exit, m.asking = m.onExit, false
+	case "n", "esc":
+		m.asking = false
+	case "left", "right", "tab", "shift+tab", "h", "l":
+		m.onExit = !m.onExit
+	}
+	if !exit {
+		return m, nil
+	}
 	m.quitting = true
+	m.result.Aborted = !m.result.Saved || m.sel.Unsaved()
 	return m, tea.Quit
+}
+
+func (m model) popup() string {
+	question, leave := "Exit application?", "Exit"
+	if m.sel.Unsaved() {
+		question, leave = "Exit without saving?", "Exit without saving"
+	}
+	yes, no := "  "+leave+"  ", "  Cancel  "
+	if m.onExit {
+		yes = styleCursor.Render("[ " + leave + " ]")
+	} else {
+		no = styleCursor.Render("[ Cancel ]")
+	}
+	box := stylePopup.Render(question + "\n\n" + yes + "   " + no)
+	return lipgloss.Place(max(m.width, lipgloss.Width(box)), m.listHeight(), lipgloss.Center, lipgloss.Center, box)
 }
 
 func (m model) View() string {
@@ -544,7 +620,11 @@ func (m model) View() string {
 	}
 	path := stylePath.Render(m.cwd.Path)
 	state := symbol(m.sel.State(m.cwd.Path, m.cwd.IsDir))
-	b.WriteString(fmt.Sprintf("%s  %s  %s\n", title, state, path))
+	unsaved := ""
+	if m.sel.Unsaved() {
+		unsaved = "  " + stylePartial.Render("● unsaved")
+	}
+	b.WriteString(fmt.Sprintf("%s  %s  %s%s\n", title, state, path, unsaved))
 	b.WriteString(stylePath.Render(m.cfg.editing()) + "\n")
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
 
@@ -558,7 +638,9 @@ func (m model) View() string {
 		end = rows
 	}
 
-	if rows == 0 {
+	if m.asking {
+		b.WriteString(m.popup() + "\n")
+	} else if rows == 0 {
 		msg := "(empty)"
 		if err := m.cwd.LoadErr(); err != nil {
 			msg = styleErr.Render(err.Error())
@@ -581,7 +663,7 @@ func (m model) View() string {
 	}
 
 	b.WriteString(strings.Repeat("─", max(8, m.width)) + "\n")
-	help := "space toggle  i/x include/exclude  → open  ← up  pgup/pgdn  S sort  w save  q quit"
+	help := "space toggle  i/x include/exclude  → open  ← up  pgup/pgdn  S sort  s save  q quit"
 	if m.cfg.ReadOnly {
 		help = "READ-ONLY  → open  ← up  pgup/pgdn  S sort  q quit"
 	}
@@ -615,12 +697,16 @@ var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "
 // scans are not announced, to avoid flicker.
 func (m model) progress() string {
 	s := m.scan
-	if s == nil || s.done.Load() || time.Since(s.started) < 200*time.Millisecond {
+	if s == nil || s.done.Load() {
 		return ""
 	}
-	name, err := filepath.Rel(m.cfg.RootPath, s.path)
+	j := s.current.Load()
+	if j == nil || time.Since(j.started) < 200*time.Millisecond {
+		return ""
+	}
+	name, err := filepath.Rel(m.cfg.RootPath, j.path)
 	if err != nil || name == "." {
-		name = s.path
+		name = j.path
 	}
 	folders := "folders"
 	if m.queued == 1 {

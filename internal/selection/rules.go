@@ -37,7 +37,9 @@ type rules struct {
 	oneFS   bool              // --one-file-system
 	mounts  map[string]bool   // paths allowed to be mount points (sources)
 
+	// Memos for the goroutine that owns the Selection; scans do not use them.
 	verdicts map[string]verdict
+	blocked  map[string]string
 
 	mu    sync.Mutex
 	cache map[string]Coverage
@@ -56,11 +58,34 @@ func (r *rules) store(path string, c Coverage) {
 	r.cache[path] = c
 }
 
-// blocks returns why nothing found inside dir is backed up, or "".
+// blocks returns why nothing found inside dir is backed up, or "". It is asked
+// on every redraw, so it is memoised; only the owning goroutine may call it.
 func (r *rules) blocks(dir string) string {
-	if name := r.markers.Detect(dir); name != "" {
-		return name
+	why, ok := r.blocked[dir]
+	if !ok {
+		if why = r.markers.Detect(dir); why == "" {
+			why = r.mountBlocks(dir)
+		}
+		r.blocked[dir] = why
 	}
+	return why
+}
+
+// blocksListed is blocks for a scan, which has dir's listing: the disk is only
+// probed for a marker the listing contains.
+func (r *rules) blocksListed(dir string, entries []os.DirEntry) string {
+	for _, e := range entries {
+		if r.markers.MayTag(e.Name()) {
+			if name := r.markers.Detect(dir); name != "" {
+				return name
+			}
+			break
+		}
+	}
+	return r.mountBlocks(dir)
+}
+
+func (r *rules) mountBlocks(dir string) string {
 	if r.oneFS && !r.mounts[dir] && r.targets[dir] == "" && isMountPoint(dir) {
 		return "--one-file-system"
 	}
@@ -121,22 +146,29 @@ func (r *rules) scan(dir string, admitted bool, stop *atomic.Bool, seen *atomic.
 		in, out = admitted, !admitted
 	default:
 		blocked := ""
+		var excluded func(string) bool
 		if admitted {
-			blocked = r.blocks(dir)
+			blocked = r.blocksListed(dir, entries)
+			excluded = r.matcher.In(dir)
 		}
+		// Targets and their ancestors can only be in a dir that is below.
+		below := r.below[dir]
 		for _, e := range entries {
 			if stop.Load() {
 				return Unknown
 			}
 			seen.Add(1)
-			p := filepath.Join(dir, e.Name())
-			isTarget := r.targets[p] != ""
-			if !admitted && !isTarget && !(e.IsDir() && r.below[p]) {
+			p := ""
+			if below || e.IsDir() {
+				p = filepath.Join(dir, e.Name())
+			}
+			isTarget := below && r.targets[p] != ""
+			if !admitted && !isTarget && !(below && e.IsDir() && r.below[p]) {
 				out = true
 			} else {
-				a := isTarget || (admitted && blocked == "" && !r.matcher.Excludes(p))
+				a := isTarget || (admitted && blocked == "" && !excluded(e.Name()))
 				switch {
-				case blocked != "" && !isTarget && r.isMarkerFile(p, blocked):
+				case blocked != "" && !isTarget && e.Name() == blocked:
 					continue // kept by restic, but says nothing about the rest
 				case e.IsDir():
 					switch r.scan(p, a, stop, seen) {

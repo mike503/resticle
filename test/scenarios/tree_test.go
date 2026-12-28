@@ -23,13 +23,12 @@ var treeScenarios = []scenario{
 			tm.Row(screen, "clean", "[x]")
 			tm.Row(screen, "mixed", "[-]")
 			tm.Row(screen, "marked", "[#]")
-			tm.Keys("q")
-			tm.Exited()
+			tm.Quit()
 		},
 	},
 	{
 		group: "Tree editor", title: "Untick a folder and save", needs: "tmux",
-		what: "Space unticks the highlighted folder; w writes one exclude line and quits.",
+		what: "Space unticks the highlighted folder; s writes one exclude line.",
 		why:  "The main way to build an exclude list.",
 		run: func(s *S) {
 			s.Files("data/keep/a", "data/drop/b")
@@ -40,8 +39,8 @@ var treeScenarios = []scenario{
 			tm.Keys("Space")
 			screen := tm.Screen("after unticking drop")
 			tm.Row(screen, "drop", "[ ]")
-			tm.Keys("w")
-			tm.Exited()
+			tm.Save()
+			tm.Quit()
 			s.Check("exclude file has the one line", s.Show("excludes.txt") == "$WORK/data/drop\n", s.Read("excludes.txt"))
 		},
 	},
@@ -70,8 +69,8 @@ var treeScenarios = []scenario{
 			tm.Ready()
 			screen = tm.Screen("back at the top")
 			tm.Row(screen, "radarr", "[-]")
-			tm.Keys("w")
-			tm.Exited()
+			tm.Save()
+			tm.Quit()
 			inc := s.Show("includes.txt")
 			s.Check("include file keeps hand-written lines and gains radarr", inc == "# hand written\n$WORK/apps/*/cfg\n$WORK/apps/radarr\n", inc)
 			s.Has("exclude file", s.Show("excludes.txt"), "$WORK/apps/radarr/logs")
@@ -97,13 +96,12 @@ var treeScenarios = []scenario{
 			screen := tm.Screen("after pressing space")
 			tm.Row(screen, "a.db", "[x]")
 			s.Has("status line", screen, "edit the include file")
-			tm.Keys("q")
-			tm.Exited()
+			tm.Quit()
 		},
 	},
 	{
 		group: "Tree editor", title: "Quit without saving", needs: "tmux",
-		what: "q leaves both files exactly as they were.",
+		what: "q asks first; confirming leaves the file exactly as it was.",
 		why:  "You can explore safely.",
 		run: func(s *S) {
 			s.Files("data/a/f")
@@ -113,10 +111,41 @@ var treeScenarios = []scenario{
 			tm.Select("a")
 			tm.Keys("Space")
 			tm.Screen("unticked but not saved")
-			tm.Keys("q")
-			tm.Exited()
+			tm.Quit()
 			body := s.Show("excludes.txt")
 			s.Check("exclude file is unchanged", body == "*.log\n", body)
+		},
+	},
+	{
+		group: "Tree editor", title: "Saving keeps the editor open; q asks before leaving", needs: "tmux",
+		what: "s (or w) saves and you stay where you were. q asks \"Exit application?\", or \"Exit without saving?\" when there are unsaved ticks, and Enter then defaults to Cancel.",
+		why:  "No accidental exits, and no work lost to a stray key.",
+		run: func(s *S) {
+			s.Files("data/a/f", "data/b/f")
+			s.Write("excludes.txt", "")
+			tm := s.Terminal("excludes", "data")
+			tm.Ready()
+			tm.Select("a")
+			tm.Keys("Space")
+			tm.Save()
+			screen := tm.Screen("saved, still open")
+			tm.Row(screen, "a", "[ ]")
+			s.Lacks("screen", screen, "unsaved")
+			tm.Keys("q")
+			screen = tm.Screen("q with nothing unsaved")
+			s.Has("screen", screen, "Exit application?")
+			tm.Keys("Escape")
+			tm.Select("b")
+			tm.Keys("Space", "q")
+			screen = tm.Screen("q with an unsaved tick")
+			s.Has("screen", screen, "Exit without saving?")
+			tm.Keys("Enter")
+			screen = tm.Screen("Enter chose Cancel")
+			s.Has("screen", screen, "unsaved")
+			s.Lacks("screen", screen, "Exit without saving?")
+			tm.Quit()
+			body := s.Show("excludes.txt")
+			s.Check("only the saved tick was written", body == "$WORK/data/a\n", body)
 		},
 	},
 	{
@@ -138,8 +167,7 @@ var treeScenarios = []scenario{
 			screen := tm.Screen("after pressing space")
 			s.Has("screen", screen, "read-only")
 			tm.Row(screen, "a", "[x]")
-			tm.Keys("q")
-			tm.Exited()
+			tm.Quit()
 		},
 	},
 	{
@@ -167,8 +195,7 @@ var treeScenarios = []scenario{
 			screen = tm.Screen("finished")
 			tm.Row(screen, "tree", "[x]")
 			s.Lacks("screen", screen, "scanning")
-			tm.Keys("q")
-			tm.Exited()
+			tm.Quit()
 		},
 	},
 }

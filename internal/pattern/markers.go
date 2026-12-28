@@ -62,6 +62,10 @@ func (m *Markers) Detect(dirPath string) string {
 	return ""
 }
 
+// MayTag reports whether a file called name could tag its directory, so a
+// directory listing without one needs no Detect.
+func (m *Markers) MayTag(name string) bool { return m.isMarkerName(name) }
+
 // Excludes reports whether path is excluded as content of a tagged directory.
 // Matches restic: the tagged directory itself and the tag file are not excluded.
 func (m *Markers) Excludes(path string) bool {
@@ -97,6 +101,9 @@ func (m *Markers) MatchingPattern(path string) string {
 }
 
 func (m *Markers) isMarkerName(base string) bool {
+	if m == nil {
+		return false
+	}
 	for _, n := range m.names {
 		if n == base {
 			return true

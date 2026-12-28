@@ -142,6 +142,7 @@ resticle [--config PATH] [--output plain|json] <command> …
 | `backup` | loop each repo → one `restic backup` with all sources or includes |
 | `backup --repo NAME` | one repository only |
 | `backup -n` / `--dry-run` | plan + `restic --dry-run` |
+| `backup -v` / `--verbose` | list every file; combine with `-n` to preview |
 | `snapshots` | `restic snapshots` for each repository |
 | `unlock` | `restic unlock` for each repository |
 
@@ -159,6 +160,11 @@ restic is also invoked with `--json` so its status objects appear as `data`.
 
 Repo location/password are passed to restic via **environment variables**
 (`RESTIC_REPOSITORY`, `RESTIC_PASSWORD` / `RESTIC_PASSWORD_FILE`), never argv.
+
+### Saving and quitting
+
+In both tree editors `s` (or `w`) saves and keeps the editor open. `q` asks
+before leaving; with unsaved changes it asks "Exit without saving?".
 
 ### Excludes TUI
 

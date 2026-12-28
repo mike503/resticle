@@ -76,6 +76,56 @@ func (m *Matcher) Excludes(path string) bool {
 	return matched
 }
 
+// In returns Excludes for the entries of dir, matching each pattern against the
+// end of the path only; whatever matches further up is decided once for dir.
+func (m *Matcher) In(dir string) func(name string) bool {
+	if m.Empty() {
+		return func(string) bool { return false }
+	}
+	for _, p := range m.patterns {
+		// ! and ** need the whole path.
+		if deep, _ := hasDoubleWildcard(p.parts); deep || p.negated {
+			return func(name string) bool { return m.Excludes(filepath.Join(dir, name)) }
+		}
+	}
+	if m.Excludes(dir) {
+		return func(string) bool { return true }
+	}
+	strs := splitPath(filepath.Clean(dir))
+	strs = append(strs, "")
+	return func(name string) bool {
+		strs[len(strs)-1] = name
+		for _, p := range m.patterns {
+			from := len(strs) - len(p.parts)
+			// An absolute pattern only matches from the root.
+			if from < 0 || len(p.parts) == 0 || (p.parts[0].pat == "/" && from != 0) {
+				continue
+			}
+			if from == 0 && strs[0] == "/" && p.parts[0].pat != "/" {
+				continue
+			}
+			if matchAt(p.parts, strs[from:]) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// matchAt matches parts against the same number of path components.
+func matchAt(parts []patternPart, strs []string) bool {
+	for i, v := range parts {
+		if v.isSimple {
+			if v.pat != strs[i] {
+				return false
+			}
+		} else if ok, err := filepath.Match(v.pat, strs[i]); err != nil || !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // Explain returns a short reason for the final include/exclude decision.
 func (m *Matcher) Explain(path string) string {
 	if m.Empty() {

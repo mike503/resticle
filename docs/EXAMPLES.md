@@ -69,7 +69,8 @@ resticle excludes -f ./excludes.txt /
 ```
 
 Useful keys: `space` toggle, `i` include, `x` exclude, `→`/`enter` open,
-`←` up, PgUp/PgDn, `S` sort, `w` save, `q` quit. The status line says why
+`←` up, PgUp/PgDn, `S` sort, `s` (or `w`) save, `q` quit. Saving keeps the editor
+open; `q` asks before leaving, and warns if there are unsaved changes. The status line says why
 the highlighted row is in or out (glob, `.nobackup`, path, parent, or `!`).
 
 If the exclude file is locked, the TUI offers read-only browsing or a

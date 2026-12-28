@@ -102,3 +102,28 @@ func TestNegationWorksWithChildGlobs(t *testing.T) {
 		}
 	}
 }
+
+func TestInMatchesExcludes(t *testing.T) {
+	patterns := []string{"*.tmp", "cache", "a/b", "/a/b", "/a/*/c", "b/*.log", "/x", "c?che", "**/deep", "!keep"}
+	dirs := []string{"/", "/a", "/a/b", "/a/z", "/cache", "/x", "/q/a", "/q/cache/y"}
+	names := []string{"a", "b", "c", "x", "cache", "keep", "deep", "f.tmp", "f.log"}
+	var sets [][]string
+	for i, p := range patterns {
+		sets = append(sets, []string{p})
+		for _, q := range patterns[i+1:] {
+			sets = append(sets, []string{p, q})
+		}
+	}
+	for _, set := range sets {
+		m := NewMatcher(set)
+		for _, d := range dirs {
+			in := m.In(d)
+			for _, n := range names {
+				p := filepath.Join(d, n)
+				if got, want := in(n), m.Excludes(p); got != want {
+					t.Errorf("%q: In(%q)(%q) = %v, Excludes = %v", set, d, n, got, want)
+				}
+			}
+		}
+	}
+}

@@ -11,10 +11,11 @@ import (
 
 // BackupOptions controls a backup run.
 type BackupOptions struct {
-	Repo    string // empty = all repositories
-	DryRun  bool
-	Verbose bool
-	Mode    output.Mode
+	Repo      string // empty = all repositories
+	DryRun    bool
+	ListFiles bool // restic lists every file it looks at
+	Verbose   bool
+	Mode      output.Mode
 }
 
 type backupEvent struct {
@@ -104,6 +105,9 @@ func Backup(cfg *config.Config, opt BackupOptions) int {
 		args := []string{"backup"}
 		if opt.DryRun {
 			args = append(args, "--dry-run")
+		}
+		if opt.ListFiles {
+			args = append(args, "--verbose=2")
 		}
 		if opt.Mode.IsJSON() {
 			args = append(args, "--json")

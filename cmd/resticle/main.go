@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 )
 
 // Version is overridden at link time via -ldflags.
-var Version = "0.3.0-dev"
+var Version = "0.3.1-dev"
 
 // VerifiedRestic is the restic build this tool was last checked against.
 const VerifiedRestic = "0.20.0"
@@ -869,6 +870,13 @@ func parseSnapshotsArgs(mode output.Mode, args []string) (repo, latest string, o
 }
 
 func cmdBackup(configFlag string, mode output.Mode, args []string) int {
+	// -v is backup's alone, so take it before the flags shared with init.
+	listFiles := false
+	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool {
+		v := a == "-v" || a == "--verbose"
+		listFiles = listFiles || v
+		return v
+	})
 	repo, dryRun, mode, errCode := parseRepoDryRunArgs("backup", backupHelp, mode, args)
 	if errCode >= 0 {
 		return errCode
@@ -878,10 +886,11 @@ func cmdBackup(configFlag string, mode output.Mode, args []string) int {
 		return cmdErr(mode, err.Error())
 	}
 	return resticx.Backup(cfg, resticx.BackupOptions{
-		Repo:    repo,
-		DryRun:  dryRun,
-		Verbose: dryRun && !mode.IsJSON(),
-		Mode:    mode,
+		ListFiles: listFiles,
+		Repo:      repo,
+		DryRun:    dryRun,
+		Verbose:   dryRun && !mode.IsJSON(),
+		Mode:      mode,
 	})
 }
 
@@ -1354,6 +1363,7 @@ all sources, or with the include file when mode is include. Repo location/passwo
 Flags:
   --repo NAME         only this repository
   -n, --dry-run       pass --dry-run to restic; print loop plan
+  -v, --verbose       list every file (restic --verbose=2)
   --output plain|json NDJSON events or plain logs
 
 Exit: restic status (0 ok, 3 incomplete, 1 error, 10/11/12 repo errors).

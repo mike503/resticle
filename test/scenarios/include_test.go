@@ -40,6 +40,24 @@ var includeScenarios = []scenario{
 		},
 	},
 	{
+		group: "Include mode", title: "Preview which files a backup would take",
+		what: "backup -n -v lists every file without uploading anything.",
+		why:  "You can check a new selection before the first real run.",
+		run: func(s *S) {
+			s.Files("apps/a/keep.db", "apps/b/skip.db")
+			s.Config(includeMode)
+			s.Write("includes.txt", "$WORK/apps/a\n")
+			s.Show("includes.txt")
+			s.Init()
+			out, code := s.Run("backup", "-n", "-v")
+			s.Exit(code, 0)
+			s.Has("output", out, "apps/a/keep.db")
+			s.Lacks("output", out, "skip.db")
+			listing, _ := s.Restic("snapshots")
+			s.Lacks("snapshots", listing, "testhost")
+		},
+	},
+	{
 		group: "Include mode", title: "Excludes filter inside a listed folder",
 		what: "Exclude patterns and .nobackup markers still apply to what restic finds inside a listed folder.",
 		why:  "You can include a whole app folder and still drop its logs.",
