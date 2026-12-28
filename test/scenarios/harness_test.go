@@ -106,7 +106,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestScenarios(t *testing.T) {
-	all := slices.Concat(backupScenarios, includeScenarios, excludeScenarios, treeScenarios, setupScenarios)
+	all := slices.Concat(backupScenarios, rmScenarios, includeScenarios, excludeScenarios, treeScenarios, setupScenarios)
 	for i, sc := range all {
 		id := fmt.Sprintf("%03d", i+1)
 		t.Run(id+" "+sc.title, func(t *testing.T) {

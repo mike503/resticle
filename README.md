@@ -145,6 +145,7 @@ resticle [--config PATH] [--output plain|json] <command> …
 | `backup -v` / `--verbose` | list every file; combine with `-n` to preview |
 | `snapshots` | `restic snapshots` for each repository |
 | `unlock` | `restic unlock` for each repository |
+| `rm PATH` | remove a path from snapshots and free its space |
 
 **Output mode** (default `plain`): config `output:` → `$RESTICLE_OUTPUT` → `--output` (CLI wins).
 In JSON mode, stdout is JSONL only: resticle events plus wrapped restic lines
@@ -184,6 +185,21 @@ is off until asked for. Sorting by size (`S`) uses what has been counted so far.
 | `s` or `w` | save |
 | `h` or `?` | key list |
 | `q` or Ctrl+C | quit (asks first) |
+
+### Removing a path from snapshots
+
+```bash
+resticle rm -n /mnt/cache/appdata/app/huge.bin   # what would be affected
+resticle rm /mnt/cache/appdata/app/huge.bin      # asks first; -f does not
+```
+
+This runs `restic rewrite --forget` and then `restic prune` on each repository,
+for this host's snapshots (`--all-hosts` for all). It cannot be undone. Your
+include and exclude files are not changed, so if the file is still on disk the
+next backup adds it again unless you `resticle exclude` it. A folder is removed
+with everything in it. Names are taken literally, so a quoted `*` matches only a
+`*` in a file name; unquoted, your shell expands it first. In include mode a
+path listed by name is backed up despite excludes: remove that line too.
 
 ### Saving and quitting
 

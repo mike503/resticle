@@ -20,7 +20,7 @@ import (
 )
 
 // Version is overridden at link time via -ldflags.
-var Version = "0.4.0-dev"
+var Version = "0.5.0-dev"
 
 // VerifiedRestic is the restic build this tool was last checked against.
 const VerifiedRestic = "0.20.0"
@@ -119,6 +119,8 @@ haveCmd:
 		return cmdBackup(configFlag, mode, rest)
 	case "init":
 		return cmdInit(configFlag, mode, rest)
+	case "rm":
+		return cmdRm(configFlag, mode, rest)
 	case "unlock":
 		return cmdUnlock(configFlag, mode, rest)
 	case "snapshots":
@@ -740,6 +742,82 @@ func cmdConfig(configFlag string, mode output.Mode, args []string) int {
 	return 0
 }
 
+func cmdRm(configFlag string, mode output.Mode, args []string) int {
+	opt := resticx.RmOptions{Mode: mode}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-h" || a == "--help":
+			fmt.Print(rmHelp())
+			return 0
+		case a == "-f" || a == "--force":
+			opt.Force = true
+		case a == "-n" || a == "--dry-run":
+			opt.DryRun = true
+		case a == "--all-hosts":
+			opt.AllHosts = true
+		case a == "--repo" || a == "--output":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "resticle: %s requires a value\n", a)
+				return 1
+			}
+			i++
+			if a == "--repo" {
+				opt.Repo = args[i]
+			} else {
+				opt.Mode = output.Resolve(args[i], "")
+			}
+		case strings.HasPrefix(a, "--output="):
+			opt.Mode = output.Resolve(strings.TrimPrefix(a, "--output="), "")
+		case a == "--":
+			opt.Paths = append(opt.Paths, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(os.Stderr, "resticle rm: unknown flag %s\n", a)
+			return 1
+		default:
+			opt.Paths = append(opt.Paths, a)
+		}
+	}
+	if len(opt.Paths) == 0 {
+		fmt.Fprint(os.Stderr, rmHelp())
+		return 1
+	}
+	cfg, err := loadConfigRequired(configFlag)
+	if err != nil {
+		return cmdErr(opt.Mode, err.Error())
+	}
+	return resticx.Remove(cfg, opt)
+}
+
+func rmHelp() string {
+	return `resticle rm — remove a path from existing snapshots and free its space
+
+Usage:
+  resticle rm [flags] PATH...
+
+Runs restic rewrite --forget, then restic prune, on each repository. It shows
+how many snapshots hold the path and asks before changing anything. A folder is
+removed with everything in it. Names are taken literally, not as wildcards
+(without quotes your shell expands * first, to the files on disk now).
+Your include and exclude files are not changed.
+
+Flags:
+  -n, --dry-run       show what would be affected, change nothing
+  -f, --force         do not ask
+  --repo NAME         only this repository
+  --all-hosts         every host's snapshots, not just this one's
+  --output plain|json json needs --force or --dry-run
+
+Limitations:
+  - This cannot be undone.
+  - A file still on disk is added again by the next backup unless you exclude
+    it: resticle exclude PATH
+  - Space is freed only for data nothing else uses.
+  - Append-only or object-locked storage will refuse.
+`
+}
+
 func cmdUnlock(configFlag string, mode output.Mode, args []string) int {
 	repo, removeAll, mode, errCode := parseUnlockArgs(mode, args)
 	if errCode >= 0 {
@@ -1184,6 +1262,7 @@ Commands:
   init                restic init for each configured repository
   backup              run restic backup for each repository
   snapshots           list restic snapshots for each repository
+  rm PATH             remove a path from snapshots and free its space
   unlock              remove stale restic locks
   help                show this help
 
@@ -1205,7 +1284,7 @@ Default config path:
 See: resticle excludes -h | resticle exclude -h | resticle check -h
      resticle includes -h | resticle include -h
      resticle config -h | resticle init -h | resticle backup -h
-     resticle snapshots -h | resticle unlock -h
+     resticle snapshots -h | resticle unlock -h | resticle rm -h
 `, cfg)
 }
 

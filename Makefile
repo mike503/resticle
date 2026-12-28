@@ -1,5 +1,5 @@
 APP      := resticle
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.4.0-dev)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.5.0-dev)
 # Strip leading v from semver tags for artifact names / embedded version.
 VERSION_STRIPPED := $(patsubst v%,%,$(VERSION))
 GOOS    ?= $(shell go env GOOS)
