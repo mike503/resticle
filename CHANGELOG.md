@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- MIT license.
+
 ### Changed
 
 - In the tree editors `q` and Ctrl+C quit at once when nothing is unsaved.

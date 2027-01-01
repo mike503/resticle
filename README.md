@@ -363,3 +363,7 @@ Releases include the report for the Linux x86_64 binary they ship.
 
 Scheduling (the [container](docker/README.md) handles it), retention/forget UI,
 alerting, multi-host fleet.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
